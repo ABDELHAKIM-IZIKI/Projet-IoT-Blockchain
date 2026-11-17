@@ -1,6 +1,6 @@
 /*
   DEMO ESP32 Node32S - components test WITHOUT server / WiFi / MQTT
-  Hardware (from your cheat sheet):
+  Hardware:
     RC522: SS=5 RST=4 SCK=18 MISO=19 MOSI=23 (3.3V only!)
     LCD 20x4 I2C: SDA=21 SCL=22 (address 0x27, try 0x3F if blank)
     Buzzer: D15
@@ -29,18 +29,19 @@ Preferences prefs;
 
 // ---------------- MODES (one ESP32, several IDs + secrets) ----------------
 struct Mode {
+  int id;
   const char* name;
   const char* espId;
   const char* secretHex;   // 64 hex chars (DEMO values only)
 };
 
 Mode MODES[] = {
-  {"USINE_STOCK",         "ESP_USINE_STOCK",  "0011223344556677889900112233445566778899001122334455667788990011"},
-  {"USINE_TECH",          "ESP_USINE_TECH",   "1122334455667788990011223344556677889900112233445566778899001122"},
-  {"TRANSPORT_AGADIR",    "ESP_TR_AGADIR",    "2233445566778899001122334455667788990011223344556677889900112233"},
-  {"TRANSPORT_MARRAKECH", "ESP_TR_MARRAKECH", "3344556677889900112233445566778899001122334455667788990011223344"},
-  {"TRANSPORT_CASA",      "ESP_TR_CASA",      "4455667788990011223344556677889900112233445566778899001122334455"},
-  {"TRANSPORT_RABAT",     "ESP_TR_RABAT",     "5566778899001122334455667788990011223344556677889900112233445566"},
+  {1, "USINE_STOCK",         "ESP_USINE_STOCK",  "0011223344556677889900112233445566778899001122334455667788990011"},
+  {2, "USINE_TECH",          "ESP_USINE_TECH",   "1122334455667788990011223344556677889900112233445566778899001122"},
+  {3, "TRANSPORT_AGADIR",    "ESP_TR_AGADIR",    "2233445566778899001122334455667788990011223344556677889900112233"},
+  {4, "TRANSPORT_MARRAKECH", "ESP_TR_MARRAKECH", "3344556677889900112233445566778899001122334455667788990011223344"},
+  {5, "TRANSPORT_CASA",      "ESP_TR_CASA",      "4455667788990011223344556677889900112233445566778899001122334455"},
+  {6, "TRANSPORT_RABAT",     "ESP_TR_RABAT",     "5566778899001122334455667788990011223344556677889900112233445566"},
 };
 const int NB_MODES = sizeof(MODES) / sizeof(MODES[0]);
 const char* modeNames[NB_MODES];
@@ -48,7 +49,7 @@ int currentMode = 0;
 
 bool isTransport() { return strncmp(MODES[currentMode].name, "TRANSPORT_", 10) == 0; }
 
-// ---------------- DEMO TAG TABLE (your two tags) ----------------
+// ---------------- DEMO TAG TABLE ----------------
 struct DemoTag {
   const char* uid;
   const char* name;
@@ -65,7 +66,7 @@ const struct DemoTag* findTag(const String &uid) {
   return nullptr;
 }
 
-// ---------------- your tested helper functions ----------------
+// ---------------- HARDWARE HELPERS ----------------
 void rfidInit() { SPI.begin(); rfid.PCD_Init(); }
 
 bool rfidReadUID(String &uid) {
@@ -137,23 +138,24 @@ String hmacSha256Hex(const char* secretHex, const String &msg) {
 // "Send" is simulated: the signed JSON is printed on the Serial Monitor
 String signAndPrint(const String &uid, const char* action) {
   Mode &m = MODES[currentMode];
-  String ckey = String("cnt") + currentMode;
+  String ckey = String("cnt") + m.id;
   uint32_t counter = prefs.getUInt(ckey.c_str(), 0) + 1;
   prefs.putUInt(ckey.c_str(), counter);
   unsigned long ts = millis() / 1000;   // demo: no NTP
 
-  String toSign = String(m.espId) + "|" + uid + "|" + action + "|" + counter + "|" + ts;
+  String toSign = String(m.id) + "|" + m.espId + "|" + uid + "|" + action + "|" + counter + "|" + ts;
   String sig = hmacSha256Hex(m.secretHex, toSign);
 
   Serial.println("--- MESSAGE (demo, not sent) ---");
   Serial.println("topic: trace/" + String(m.espId) + "/scan");
-  Serial.println(String("{\"esp_id\":\"") + m.espId + "\",\"uid\":\"" + uid +
-                 "\",\"action\":\"" + action + "\",\"counter\":" + counter +
-                 ",\"ts\":" + ts + ",\"sig\":\"" + sig + "\"}");
+  Serial.println(String("{\"mode_id\":") + m.id + ",\"esp_id\":\"" + m.espId +
+                 "\",\"uid\":\"" + uid + "\",\"action\":\"" + action +
+                 "\",\"counter\":" + counter + ",\"ts\":" + ts +
+                 ",\"sig\":\"" + sig + "\"}");
   return sig;
 }
 
-// ---------------- UI helpers ----------------
+// ---------------- UI HELPERS ----------------
 // Title on row 0, 3 visible items on rows 1-3 with scrolling
 void drawList(const char* title, const char* const* list, int n, int pos) {
   lcdLine(0, title);
@@ -201,7 +203,15 @@ void actionRead() {
   lcdLine(2, "");
   lcdLine(3, "Back = cancel");
   String uid = waitTag(15000);
-  if (uid == "") { beepError(); lcdLine(0, "Cancelled / timeout"); lcdLine(1, ""); lcdLine(2, ""); lcdLine(3, ""); delay(1000); return; }
+  if (uid == "") {
+    beepError();
+    lcdLine(0, "Cancelled / timeout");
+    lcdLine(1, "");
+    lcdLine(2, "");
+    lcdLine(3, "");
+    delay(1000);
+    return;
+  }
   beepOk();
   const struct DemoTag* t = findTag(uid);
   Serial.println("READ uid=" + uid);
@@ -219,11 +229,22 @@ void actionWithConfirm(const char* action, const char* title) {
   lcdLine(2, "");
   lcdLine(3, "Back = cancel");
   String uid = waitTag(15000);
-  if (uid == "") { beepError(); lcdLine(0, "Cancelled / timeout"); lcdLine(1, ""); lcdLine(2, ""); lcdLine(3, ""); delay(1000); return; }
+  if (uid == "") {
+    beepError();
+    lcdLine(0, "Cancelled / timeout");
+    lcdLine(1, "");
+    lcdLine(2, "");
+    lcdLine(3, "");
+    delay(1000);
+    return;
+  }
   beepOk();  // tag read
   if (!confirm(String(title) + " ?", uid)) {
     beepError();
-    lcdLine(0, "Cancelled"); lcdLine(1, ""); lcdLine(2, ""); lcdLine(3, "");
+    lcdLine(0, "Cancelled");
+    lcdLine(1, "");
+    lcdLine(2, "");
+    lcdLine(3, "");
     delay(1000);
     return;
   }
@@ -247,11 +268,12 @@ void actionChangeMode() {
         currentMode = pos;
         prefs.putInt("mode", currentMode);
         beepOk();
-        lcdLine(0, "MODE CHANGED");
+        lcdLine(0, "MODE CHANGED [ID:" + String(MODES[currentMode].id) + "]");
         lcdLine(1, MODES[currentMode].name);
         lcdLine(2, MODES[currentMode].espId);
         lcdLine(3, "");
-        Serial.println(String("Mode -> ") + MODES[currentMode].name + " / " + MODES[currentMode].espId);
+        Serial.println(String("Mode [") + MODES[currentMode].id + "] -> " +
+                       MODES[currentMode].name + " / " + MODES[currentMode].espId);
         delay(1500);
         return;
       }
@@ -299,7 +321,7 @@ void runMenu() {
 
 // ---------------- SETUP / LOOP ----------------
 void drawReady() {
-  lcdLine(0, "ESP32 READY");
+  lcdLine(0, "ESP32 READY [ID:" + String(MODES[currentMode].id) + "]");
   lcdLine(1, MODES[currentMode].name);
   lcdLine(2, MODES[currentMode].espId);
   lcdLine(3, "OK = menu");
