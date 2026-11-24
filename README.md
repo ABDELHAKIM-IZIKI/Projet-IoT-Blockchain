@@ -25,6 +25,18 @@ The schema and demo data load automatically the first time. To start again from 
 
 DB users: `trace_admin` (owner), `trace_blockchain` (Python service, the "modes" user), `trace_api` (Node API; cannot read HMAC secrets or modify blocks/tag holder).
 
+## Troubleshooting: no reply from server
+
+Two MQTT brokers (Windows Mosquitto and Docker) use port 1883, so Python and the ESP32 never connect. Disable the Windows service and keep Docker.
+
+Run in an administrator PowerShell:
+    netstat -ano | findstr :1883
+    Stop-Service mosquitto
+    Set-Service mosquitto -StartupType Disabled
+    
+
+Only one process should remain on port 1883. Then restart `python main.py`.
+
 ## 2. Python blockchain service
 ```
 cd blockchain

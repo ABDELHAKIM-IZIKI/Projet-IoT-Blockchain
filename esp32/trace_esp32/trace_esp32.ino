@@ -134,6 +134,7 @@ String hmacSha256Hex(const char* secretHex, const String &msg) {
 // ---------------- NETWORK ----------------
 volatile bool ackReady = false;
 String ackJson;
+String netErr = "";   // which step failed: WiFi / MQTT / PUB / ACK (shown on the LCD)
 
 // tiny JSON helpers (the server sends compact JSON, no spaces)
 String jsonStr(const String &j, const char* key) {
@@ -188,15 +189,19 @@ bool mqttConnect() {
 }
 
 bool ensureNet() {
-  if (!wifiConnect()) return false;
+  if (!wifiConnect()) { netErr = "WiFi"; return false; }
   if (time(nullptr) < 1700000000) syncTime();
   mqtt.loop();                       // detects a closed connection
-  if (!mqtt.connected()) { lcd4("Connecting MQTT..."); return mqttConnect(); }
+  if (!mqtt.connected()) {
+    lcd4("Connecting MQTT...");
+    if (!mqttConnect()) { netErr = "MQTT"; return false; }
+  }
   return true;
 }
 
 // Sign + publish a scan, then wait for the server ACK. Returns the ACK JSON or "" (no reply).
 String sendAndWait(const String &uid, const char* action) {
+  netErr = "";
   if (!ensureNet()) return "";
   Mode &m = MODES[currentMode];
 
@@ -215,17 +220,19 @@ String sendAndWait(const String &uid, const char* action) {
 
   Serial.println("TX: " + json);
   ackReady = false;
-  if (!mqtt.publish((String("trace/") + m.espId + "/scan").c_str(), json.c_str())) return "";
+  if (!mqtt.publish((String("trace/") + m.espId + "/scan").c_str(), json.c_str())) { netErr = "PUB"; return ""; }
 
   unsigned long start = millis();
   while (millis() - start < 6000) {
     mqtt.loop();
     if (ackReady) {
-      if (jsonNum(ackJson, "counter") == (long)counter) { Serial.println("RX: " + ackJson); return ackJson; }
+      long c = jsonNum(ackJson, "counter");
+      if (c == (long)counter || c == 0) { Serial.println("RX: " + ackJson); return ackJson; }  // 0 = server error without counter
       ackReady = false;
     }
     delay(10);
   }
+  netErr = "ACK";
   return "";
 }
 
@@ -235,7 +242,21 @@ void waitOk() { while (!buttonPressed(BTN2_PIN)) delay(10); }
 void showAck(const String &ack) {
   if (ack == "") {
     beepError();
-    lcd4("NO SERVER REPLY", "Check WiFi / MQTT", "", "OK = back");
+    String l1, l2, l3;
+    if (netErr == "WiFi") {
+      l1 = "WiFi not connected"; l2 = String("SSID:") + WIFI_SSID; l3 = "Check name/password";
+    } else if (netErr == "MQTT") {
+      int rc = mqtt.state();   // -2 = cannot reach broker, 4/5 = bad login or not allowed
+      l1 = "MQTT failed rc=" + String(rc);
+      l2 = (rc == 4 || rc == 5) ? "Bad user/pass/ACL" : "Broker unreachable";
+      l3 = (rc == 4 || rc == 5) ? "Check mosquitto passwd" : String(MQTT_HOST) + ":" + MQTT_PORT;
+    } else if (netErr == "PUB") {
+      l1 = "Publish failed"; l2 = "Connection lost?";
+    } else {
+      l1 = "No ACK in 6 s"; l2 = "Is main.py running?"; l3 = "Look at its console";
+    }
+    Serial.println("NO REPLY: " + l1 + " | " + l2 + " | " + l3);
+    lcd4("NO SERVER REPLY", l1, l2, l3);
     waitOk();
     return;
   }

@@ -62,13 +62,15 @@ def on_connect(client, userdata, flags, reason_code, properties=None):
 
 def on_message(client, userdata, m):
     esp_id = m.topic.split("/")[1]
+    counter = None
     try:
         msg = json.loads(m.payload)
+        counter = msg.get("counter") if isinstance(msg, dict) else None
         result = handler.process(msg, esp_id)
         log.info("%s %s -> %s", esp_id, msg.get("action"), result["msg"])
-    except Exception:
+    except Exception as e:
         log.exception("error while processing message")
-        result = handler.reply(False, "Server error")
+        result = handler.reply(False, "Server error", counter if isinstance(counter, int) else None, type(e).__name__)
     client.publish(f"trace/{esp_id}/ack", json.dumps(result, separators=(",", ":")))
 
 
