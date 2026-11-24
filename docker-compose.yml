@@ -1,0 +1,24 @@
+# PostgreSQL + Mosquitto (MQTT broker). The Python service, Node API and React app run on your PC.
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: trace_admin
+      POSTGRES_PASSWORD: admin_pw
+      POSTGRES_DB: trace
+    ports: ["5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/02_seed.sql:ro
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports: ["1883:1883"]
+    volumes:
+      - ./mosquitto:/mosquitto/config
+
+volumes:
+  pgdata:

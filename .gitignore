@@ -1,0 +1,15 @@
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Node
+node_modules/
+dist/
+
+# Secrets and local config
+
+mosquitto/passwd
+
+# Docker data
+pgdata/

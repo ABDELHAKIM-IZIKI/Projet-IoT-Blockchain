@@ -1,0 +1,79 @@
+import { useState } from "react";
+import { api, usePoll, fmt } from "../api";
+
+function Detail({ id }) {
+  const { data, error } = usePoll(() => api("/orders/" + id), [id], 5000);   // live tracking
+  if (error) return <p className="error">{error}</p>;
+  if (!data) return <p>Loading...</p>;
+  const { order, items, tags, events } = data;
+  return (
+    <div className="card">
+      <h2>Order #{order.id} <span className={"badge " + order.status}>{order.status}</span></h2>
+      <p className="muted">Client: {order.client_name} - delivery to {order.delivery_city} - created {fmt(order.created_at)}</p>
+      <table>
+        <thead><tr><th>Piece</th><th>Qty</th><th>Unit price</th></tr></thead>
+        <tbody>{items.map((i) => <tr key={i.part_id}><td>{i.name}</td><td>{i.quantity}</td><td>{Number(i.price).toFixed(2)}</td></tr>)}</tbody>
+      </table>
+      <h3>Tags (physical pieces)</h3>
+      {tags.length === 0 ? <p className="muted">No tag reserved yet (the factory must approve the order).</p> : (
+        <table>
+          <thead><tr><th>UID</th><th>Name</th><th>Status</th><th>Currently at</th></tr></thead>
+          <tbody>{tags.map((t) => <tr key={t.uid}><td><code>{t.uid}</code></td><td>{t.name}</td><td><span className={"badge " + t.status}>{t.status}</span></td><td>{t.holder}</td></tr>)}</tbody>
+        </table>
+      )}
+      <h3>Tracking (from the blockchain)</h3>
+      <div className="timeline">
+        {events.length === 0 && <span className="muted">No movement yet.</span>}
+        {events.map((e) => (
+          <div key={e.id}>
+            <b>{e.type}</b> - <code>{e.uid}</code>: {e.from_party} &rarr; {e.to_party}<br />
+            <span className="muted">{fmt(e.created_at)} - {e.block_idx === null ? "waiting for the next block" : "block #" + e.block_idx}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export default function Orders({ user }) {
+  const { data: orders, error, reload } = usePoll(() => api("/orders"), [], 5000);
+  const [sel, setSel] = useState(null);
+  const [msg, setMsg] = useState("");
+  const staff = user.role !== "client";
+
+  const act = async (id, action) => {
+    try { await api(`/orders/${id}/${action}`, "POST"); setMsg(""); reload(); }
+    catch (e) { setMsg(e.message); }
+  };
+
+  return (
+    <>
+      <div className="card">
+        <h2>{staff ? "Orders" : "My orders"}</h2>
+        {error && <p className="error">{error}</p>}
+        {msg && <p className="error">{msg}</p>}
+        <table>
+          <thead><tr><th>#</th>{staff && <th>Client</th>}<th>City</th><th>Items</th><th>Status</th><th>Date</th><th></th></tr></thead>
+          <tbody>
+            {(orders || []).map((o) => (
+              <tr key={o.id}>
+                <td>{o.id}</td>{staff && <td>{o.client_name}</td>}<td>{o.delivery_city}</td><td>{o.total_items}</td>
+                <td><span className={"badge " + o.status}>{o.status}</span></td><td>{fmt(o.created_at)}</td>
+                <td>
+                  <button className="btn secondary" onClick={() => setSel(o.id)}>View</button>
+                  {staff && o.status === "PENDING" && <>
+                    <button className="btn ok" onClick={() => act(o.id, "approve")}>Approve</button>
+                    <button className="btn danger" onClick={() => act(o.id, "reject")}>Reject</button>
+                  </>}
+                  {!staff && o.status === "PENDING" && <button className="btn danger" onClick={() => act(o.id, "cancel")}>Cancel</button>}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {orders && orders.length === 0 && <p className="muted">No orders yet.</p>}
+      </div>
+      {sel && <Detail id={sel} />}
+    </>
+  );
+}
