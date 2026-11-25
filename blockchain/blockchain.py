@@ -1,4 +1,4 @@
-"""Lightweight blockchain stored in PostgreSQL (JSONB). One block = BLOCK_SIZE (50) transactions."""
+"""Lightweight blockchain stored in PostgreSQL (JSONB). One block = BLOCK_SIZE (5) transactions."""
 import hashlib
 import json
 from datetime import datetime, timezone

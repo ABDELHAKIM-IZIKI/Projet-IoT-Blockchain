@@ -3,12 +3,12 @@
 ESP32 (RFID) --MQTT/HMAC--> Mosquitto --> Python service (verify, blockchain, PostgreSQL) <-- Node.js API <-- React dashboard
 
 ```
-db/            PostgreSQL schema + demo data (blockchain stored as JSONB, 50 tx per block)
+db/            PostgreSQL schema + demo data (blockchain stored as JSONB, 5 tx per block)
 mosquitto/     MQTT broker config (login + ACL)
 blockchain/    Python: MQTT service + HMAC check + blockchain + small HTTP API (verify / status change)
 backend/       Node.js (Express) REST API, JWT, roles: admin / usine / transport / client
 frontend/      React (Vite) dashboard
-esp32/         Arduino firmware (based on your working demo)
+esp32/         Arduino firmware 
 ```
 
 ## 1. Start PostgreSQL + Mosquitto (Docker)
@@ -75,7 +75,7 @@ Open http://localhost:5173
 3. Login as `usine1`: **Orders** -> Approve (a working tag from stock is reserved: `02:60:2D:1F`).
 4. ESP32 in mode **TRANSPORT_CASA**: Menu -> **Assign tag** -> scan the fob -> OK. LCD shows `RECORDED / PICKUP`. Order becomes IN_TRANSIT.
 5. ESP32 in the same mode: Menu -> **Delivery** -> scan the fob -> OK. Order becomes DELIVERED.
-6. `client1` sees the full tracking timeline. `usine1` -> **Blockchain** shows pending transactions (x / 50). After 50 transactions a block is sealed. Use **Verify chain integrity**.
+6. `client1` sees the full tracking timeline. `usine1` -> **Blockchain** shows pending transactions (x / 5). After 5 transactions a block is sealed. Use **Verify chain integrity**.
 
 ## Rules implemented
 | ESP32 mode | Menu action | Blockchain transaction | Tag result |
@@ -88,7 +88,7 @@ Open http://localhost:5173
 | (dashboard) | status change | `STATUS_CHANGE` | FONCTION / PAS_FONCTION / EN_MAINTENANCE |
 
 Each transaction: `type, from, to, time, uid, uid_esp, price, tag_status, sig`. Price = price of the piece in the catalog.
-Block = `index, time, hash, previousHash, transactions` (50 transactions). Hash = SHA-256 of the canonical JSON.
+Block = `index, time, hash, previousHash, transactions` (5 transactions). Hash = SHA-256 of the canonical JSON.
 
 ## Security
 - Per-mode HMAC-SHA256: signed text = `mode_id|esp_id|uid|action|counter|ts`.
