@@ -1,0 +1,9 @@
+# Python service: reads scans, writes acks
+user server
+topic read trace/+/scan
+topic write trace/+/ack
+
+# ESP32: writes scans, reads acks
+user esp32
+topic write trace/+/scan
+topic read trace/+/ack

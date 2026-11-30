@@ -1,0 +1,30 @@
+const jwt = require("jsonwebtoken");
+
+const SECRET = process.env.JWT_SECRET || "change-me-jwt-secret";
+
+function httpError(status, message) {
+  const e = new Error(message);
+  e.status = status;
+  return e;
+}
+
+function signToken(u) {
+  return jwt.sign({ id: u.id, username: u.username, role: u.role, city: u.city }, SECRET, { expiresIn: "8h" });
+}
+
+function auth(req, res, next) {
+  const h = req.headers.authorization || "";
+  const token = h.startsWith("Bearer ") ? h.slice(7) : null;
+  if (!token) return next(httpError(401, "Not logged in"));
+  try {
+    req.user = jwt.verify(token, SECRET);
+    next();
+  } catch {
+    next(httpError(401, "Invalid or expired token"));
+  }
+}
+
+const requireRole = (...roles) => (req, res, next) =>
+  roles.includes(req.user.role) ? next() : next(httpError(403, "Forbidden"));
+
+module.exports = { httpError, signToken, auth, requireRole };
