@@ -1,7 +1,7 @@
 import { api, usePoll } from "../api";
 
 export default function Packs() {
-  const { data: packs, error } = usePoll(() => api("/transport/packs"), [], 5000);
+  const { data: packs, error } = usePoll(() => api("/transport/packs"), [], 30000);
   return (
     <div className="card">
       <h2>Packs to deliver</h2>

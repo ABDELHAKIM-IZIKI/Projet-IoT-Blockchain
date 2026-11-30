@@ -13,12 +13,16 @@ function signToken(u) {
   return jwt.sign({ id: u.id, username: u.username, role: u.role, city: u.city }, SECRET, { expiresIn: "8h" });
 }
 
+function verifyToken(token) {
+  return jwt.verify(token, SECRET);
+}
+
 function auth(req, res, next) {
   const h = req.headers.authorization || "";
   const token = h.startsWith("Bearer ") ? h.slice(7) : null;
   if (!token) return next(httpError(401, "Not logged in"));
   try {
-    req.user = jwt.verify(token, SECRET);
+    req.user = verifyToken(token);
     next();
   } catch {
     next(httpError(401, "Invalid or expired token"));
@@ -28,4 +32,4 @@ function auth(req, res, next) {
 const requireRole = (...roles) => (req, res, next) =>
   roles.includes(req.user.role) ? next() : next(httpError(403, "Forbidden"));
 
-module.exports = { httpError, signToken, auth, requireRole };
+module.exports = { httpError, signToken, verifyToken, auth, requireRole };

@@ -1,0 +1,41 @@
+@startuml
+!theme plain
+skinparam componentStyle rectangle
+skinparam shadowing false
+skinparam defaultFontName Inter
+skinparam ArrowColor #147B8A
+skinparam ComponentBorderColor #102A36
+skinparam ComponentBackgroundColor #F5FAFA
+
+actor "Operator" as operator
+actor "Client" as client
+component "React dashboard\n(Vite + WebSocket)" as web
+component "Node API\n(JWT + REST + WS)" as api
+component "PostgreSQL\norders / tags / blocks" as db
+component "Python blockchain service\nFastAPI + MQTT consumer" as chain
+component "Mosquitto TLS broker\nMQTT 8883" as mqtt
+component "ESP32 + RFID\nNVS offline queue" as esp
+
+operator --> web : manage orders, tags, chain
+client --> web : create and track orders
+web --> api : HTTPS REST
+web ..> api : authenticated WebSocket\ntrace:update
+api --> db : parameterized SQL
+api --> chain : internal status / verify
+chain --> db : transaction + block\nLISTEN/NOTIFY event
+chain <--> mqtt : TLS MQTT\nHMAC + anti-replay
+esp <--> mqtt : signed scan / ACK
+esp --> esp : queue actions offline\nthen FIFO replay after reconnect
+
+note right of esp
+Queue capacity: 12 signed messages
+Counters are persisted in NVS.
+READ is not queued; mutating actions are.
+end note
+
+note right of mqtt
+Broker uses CA-signed server certificate.
+Plaintext listener is disabled.
+end note
+
+@enduml

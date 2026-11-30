@@ -25,6 +25,19 @@ export default function App() {
     api("/me").then(setUser).catch(() => setToken(null)).finally(() => setReady(true));
   }, []);
 
+  useEffect(() => {
+    if (!user) return undefined;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(`${protocol}//${window.location.host}/api/live`);
+    socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "auth", token: localStorage.getItem("token") })));
+    socket.addEventListener("message", (event) => {
+      try {
+        if (JSON.parse(event.data).type === "trace:update") window.dispatchEvent(new Event("trace:update"));
+      } catch { /* Ignore malformed realtime messages. */ }
+    });
+    return () => socket.close();
+  }, [user]);
+
   if (!ready) return <div className="loading-screen"><div className="brand-mark">T</div><p>Preparing your workspace…</p></div>;
   if (!user) return <Login onLogin={setUser} />;
 

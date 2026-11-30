@@ -2,7 +2,7 @@ import { useState } from "react";
 import { api, usePoll, fmt } from "../api";
 
 function Detail({ id }) {
-  const { data, error } = usePoll(() => api("/orders/" + id), [id], 5000);   // live tracking
+  const { data, error } = usePoll(() => api("/orders/" + id), [id], 30000);   // live tracking
   if (error) return <p className="error">{error}</p>;
   if (!data) return <p>Loading...</p>;
   const { order, items, tags, events } = data;
@@ -36,7 +36,7 @@ function Detail({ id }) {
 }
 
 export default function Orders({ user }) {
-  const { data: orders, error, reload } = usePoll(() => api("/orders"), [], 5000);
+  const { data: orders, error, reload } = usePoll(() => api("/orders"), [], 30000);
   const [sel, setSel] = useState(null);
   const [msg, setMsg] = useState("");
   const staff = user.role !== "client";

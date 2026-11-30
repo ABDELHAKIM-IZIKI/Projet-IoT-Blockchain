@@ -1,9 +1,11 @@
 require("dotenv").config();
+const http = require("http");
 const express = require("express");
 const cors = require("cors");
 const bcrypt = require("bcryptjs");
+const { WebSocketServer, WebSocket } = require("ws");
 const pool = require("./db");
-const { auth, requireRole, signToken, httpError } = require("./auth");
+const { auth, requireRole, signToken, verifyToken, httpError } = require("./auth");
 
 const app = express();
 app.disable("x-powered-by");
@@ -20,6 +22,7 @@ app.use((_req, res, next) => {
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 const STAFF = ["usine", "admin"];
 const publicUser = (u) => ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, city: u.city });
+const emitRealtime = (type, data = {}) => pool.query("SELECT pg_notify('trace_events', $1)", [JSON.stringify({ type, ...data })]).catch((err) => console.error("Realtime event error:", err.message));
 
 app.get("/health", (_req, res) => res.json({ ok: true, service: "trace-api" }));
 
@@ -188,6 +191,7 @@ app.post("/api/orders", auth, requireRole("client"), wrap(async (req, res) => {
       await c.query("INSERT INTO order_items (order_id, part_id, quantity) VALUES ($1,$2,$3)", [o.rows[0].id, it.part_id, q]);
     }
     await c.query("COMMIT");
+    emitRealtime("order.created", { id: o.rows[0].id });
     res.status(201).json({ id: o.rows[0].id });
   } catch (e) {
     await c.query("ROLLBACK");
@@ -230,6 +234,7 @@ app.post("/api/orders/:id/approve", auth, requireRole(...STAFF), wrap(async (req
     }
     await c.query("UPDATE orders SET status = 'APPROVED', updated_at = now() WHERE id = $1", [o.id]);
     await c.query("COMMIT");
+    emitRealtime("order.updated", { id: o.id, status: "APPROVED" });
     res.json({ ok: true });
   } catch (e) {
     await c.query("ROLLBACK");
@@ -243,6 +248,7 @@ app.post("/api/orders/:id/reject", auth, requireRole(...STAFF), wrap(async (req,
   const r = await pool.query(
     "UPDATE orders SET status='REJECTED', updated_at=now() WHERE id=$1 AND status='PENDING' RETURNING id", [req.params.id]);
   if (!r.rowCount) throw httpError(400, "Order not found or not pending");
+  emitRealtime("order.updated", { id: req.params.id, status: "REJECTED" });
   res.json({ ok: true });
 }));
 
@@ -251,6 +257,7 @@ app.post("/api/orders/:id/cancel", auth, requireRole("client"), wrap(async (req,
     "UPDATE orders SET status='CANCELLED', updated_at=now() WHERE id=$1 AND client_id=$2 AND status='PENDING' RETURNING id",
     [req.params.id, req.user.id]);
   if (!r.rowCount) throw httpError(400, "Only your pending orders can be cancelled");
+  emitRealtime("order.updated", { id: req.params.id, status: "CANCELLED" });
   res.json({ ok: true });
 }));
 
@@ -315,6 +322,44 @@ app.use((err, req, res, next) => {
 });
 app.use((_req, res) => res.status(404).json({ error: "Route not found" }));
 
+// ================= REALTIME =================
+function configureRealtime(server) {
+  const clients = new Set();
+  const wss = new WebSocketServer({ server, path: "/api/live" });
+  wss.on("connection", (socket) => {
+    let authenticated = false;
+    const timeout = setTimeout(() => socket.close(1008, "Authentication required"), 5000);
+    socket.on("message", (raw) => {
+      try {
+        const message = JSON.parse(raw.toString());
+        if (message.type !== "auth" || typeof message.token !== "string") throw new Error("Invalid auth message");
+        socket.user = verifyToken(message.token);
+        authenticated = true;
+        clearTimeout(timeout);
+        clients.add(socket);
+        socket.send(JSON.stringify({ type: "ready" }));
+      } catch {
+        socket.close(1008, "Invalid token");
+      }
+    });
+    socket.on("close", () => { clearTimeout(timeout); clients.delete(socket); });
+  });
+
+  const broadcast = (event) => {
+    const message = JSON.stringify({ type: "trace:update", event });
+    for (const socket of clients) {
+      if (socket.readyState === WebSocket.OPEN) socket.send(message);
+    }
+  };
+  pool.connect().then((listener) => {
+    listener.on("notification", (notification) => {
+      try { broadcast(JSON.parse(notification.payload)); } catch { /* Ignore malformed notifications. */ }
+    });
+    listener.on("error", (err) => console.error("Realtime listener error:", err.message));
+    return listener.query("LISTEN trace_events");
+  }).catch((err) => console.error("Realtime listener unavailable:", err.message));
+}
+
 // ================= START =================
 async function seedAdmin() {
   const { rows } = await pool.query("SELECT 1 FROM users LIMIT 1");
@@ -330,5 +375,9 @@ async function seedAdmin() {
 
 const PORT = process.env.PORT || 3000;
 seedAdmin()
-  .then(() => app.listen(PORT, () => console.log(`API on http://localhost:${PORT}`)))
+  .then(() => {
+    const server = http.createServer(app);
+    configureRealtime(server);
+    server.listen(PORT, () => console.log(`API on http://localhost:${PORT}`));
+  })
   .catch((e) => { console.error("Cannot start:", e.message); process.exit(1); });

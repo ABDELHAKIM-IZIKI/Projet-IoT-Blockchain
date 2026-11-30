@@ -4,7 +4,7 @@ import { api, usePoll, fmt } from "../api";
 const STATUSES = ["FONCTION", "PAS_FONCTION", "EN_MAINTENANCE"];
 
 export default function Tags() {
-  const { data: tags, error, reload } = usePoll(() => api("/tags"), [], 5000);
+  const { data: tags, error, reload } = usePoll(() => api("/tags"), [], 30000);
   const { data: parts } = usePoll(() => api("/parts"), [], 60000);
   const [hist, setHist] = useState(null);
   const [form, setForm] = useState({ uid: "", part_id: "", name: "" });

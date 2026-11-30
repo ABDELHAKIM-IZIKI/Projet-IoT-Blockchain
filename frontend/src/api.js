@@ -19,8 +19,8 @@ export async function api(path, method = "GET", body) {
   return data;
 }
 
-// Loads data and refreshes it every `ms` (used for live tracking)
-export function usePoll(fn, deps = [], ms = 5000) {
+// Loads data on demand, on realtime events, and on a slower resilience poll.
+export function usePoll(fn, deps = [], ms = 30000) {
   const [data, setData] = useState(null);
   const [error, setError] = useState("");
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -30,7 +30,12 @@ export function usePoll(fn, deps = [], ms = 5000) {
   useEffect(() => {
     reload();
     const t = setInterval(reload, ms);
-    return () => clearInterval(t);
+    const onRealtimeUpdate = () => reload();
+    window.addEventListener("trace:update", onRealtimeUpdate);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("trace:update", onRealtimeUpdate);
+    };
   }, [reload, ms]);
   return { data, error, reload };
 }
