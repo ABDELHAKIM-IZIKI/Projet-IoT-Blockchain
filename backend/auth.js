@@ -1,6 +1,7 @@
 const jwt = require("jsonwebtoken");
 
-const SECRET = process.env.JWT_SECRET || "change-me-jwt-secret";
+const SECRET = process.env.JWT_SECRET || (process.env.NODE_ENV === "production" ? null : "change-me-jwt-secret");
+if (!SECRET) throw new Error("JWT_SECRET must be configured in production");
 
 function httpError(status, message) {
   const e = new Error(message);

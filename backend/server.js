@@ -6,12 +6,19 @@ const pool = require("./db");
 const { auth, requireRole, signToken, httpError } = require("./auth");
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
+  .split(",").map((origin) => origin.trim()).filter(Boolean);
+app.use(cors({ origin: allowedOrigins }));
+app.use(express.json({ limit: "100kb" }));
 
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 const STAFF = ["usine", "admin"];
 const publicUser = (u) => ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, city: u.city });
+
+app.get("/health", (_req, res) => res.json({ ok: true, service: "trace-api" }));
+
+const internalKey = process.env.INTERNAL_KEY || (process.env.NODE_ENV === "production" ? null : "change-me-internal-key");
+if (!internalKey) throw new Error("INTERNAL_KEY must be configured in production");
 
 // ================= AUTH =================
 app.post("/api/auth/login", wrap(async (req, res) => {
@@ -130,7 +137,7 @@ app.post("/api/tags/:uid/status", auth, requireRole(...STAFF), wrap(async (req, 
   const base = process.env.BLOCKCHAIN_URL || "http://127.0.0.1:8000";
   const r = await fetch(`${base}/internal/status`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Internal-Key": process.env.INTERNAL_KEY || "change-me-internal-key" },
+    headers: { "Content-Type": "application/json", "X-Internal-Key": internalKey },
     body: JSON.stringify({ uid: req.params.uid, status: req.body.status, by: req.user.username }),
   }).catch(() => { throw httpError(502, "Blockchain service unreachable"); });
   const data = await r.json().catch(() => ({}));
@@ -281,13 +288,13 @@ app.get("/api/blocks/:idx", auth, requireRole(...STAFF), wrap(async (req, res) =
 
 app.get("/api/blockchain/pending", auth, requireRole(...STAFF), wrap(async (req, res) => {
   const { rows } = await pool.query("SELECT count(*)::int AS pending FROM transactions_index WHERE block_idx IS NULL");
-  res.json({ pending: rows[0].pending, blockSize: Number(process.env.BLOCK_SIZE) || 50 });
+  res.json({ pending: rows[0].pending, blockSize: Number(process.env.BLOCK_SIZE) || 5 });
 }));
 
 app.get("/api/blockchain/verify", auth, requireRole(...STAFF), wrap(async (req, res) => {
   const base = process.env.BLOCKCHAIN_URL || "http://127.0.0.1:8000";
   const r = await fetch(`${base}/verify`, {
-    headers: { "X-Internal-Key": process.env.INTERNAL_KEY || "change-me-internal-key" },
+    headers: { "X-Internal-Key": internalKey },
   }).catch(() => { throw httpError(502, "Blockchain service unreachable"); });
   if (!r.ok) throw httpError(502, "Blockchain service error");
   res.json(await r.json());
@@ -305,9 +312,13 @@ app.use((err, req, res, next) => {
 async function seedAdmin() {
   const { rows } = await pool.query("SELECT 1 FROM users LIMIT 1");
   if (rows.length) return;
-  const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD || "admin123", 10);
+  const password = process.env.ADMIN_PASSWORD;
+  if (!password && process.env.NODE_ENV === "production") {
+    throw new Error("ADMIN_PASSWORD must be configured in production");
+  }
+  const hash = await bcrypt.hash(password || "admin123", 10);
   await pool.query("INSERT INTO users (username, password_hash, full_name, role) VALUES ('admin', $1, 'Administrator', 'admin')", [hash]);
-  console.log("Default admin created: admin / " + (process.env.ADMIN_PASSWORD || "admin123"));
+  console.log("Default admin created. Set ADMIN_PASSWORD before deploying.");
 }
 
 const PORT = process.env.PORT || 3000;

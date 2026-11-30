@@ -8,6 +8,11 @@ coverage/
 .nuxt/
 .cache/
 
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
 # Environment and secrets
 .env
 .env.*
