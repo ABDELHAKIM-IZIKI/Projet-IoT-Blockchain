@@ -6,10 +6,16 @@ const pool = require("./db");
 const { auth, requireRole, signToken, httpError } = require("./auth");
 
 const app = express();
+app.disable("x-powered-by");
 const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
   .split(",").map((origin) => origin.trim()).filter(Boolean);
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: "100kb" }));
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  next();
+});
 
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 const STAFF = ["usine", "admin"];
@@ -272,8 +278,8 @@ app.get("/api/transport/packs", auth, requireRole("transport", "admin"), wrap(as
 
 // ================= BLOCKCHAIN =================
 app.get("/api/blocks", auth, requireRole(...STAFF), wrap(async (req, res) => {
-  const limit = Math.min(Number(req.query.limit) || 20, 100);
-  const offset = Number(req.query.offset) || 0;
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 20, 1), 100);
+  const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
   const { rows } = await pool.query(
     `SELECT idx, ts, hash, previous_hash, jsonb_array_length(transactions)::int AS tx_count
      FROM blocks ORDER BY idx DESC LIMIT $1 OFFSET $2`, [limit, offset]);
@@ -307,6 +313,7 @@ app.use((err, req, res, next) => {
   if (status === 500) console.error(err);
   res.status(status).json({ error: message });
 });
+app.use((_req, res) => res.status(404).json({ error: "Route not found" }));
 
 // ================= START =================
 async function seedAdmin() {
