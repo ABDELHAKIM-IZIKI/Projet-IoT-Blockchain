@@ -1,107 +1,132 @@
-# TRACE - Industrial parts traceability (lightweight blockchain + IoT)
+# TRACE - Traçabilité de pièces industrielles (blockchain légère + IoT)
 
-ESP32 (RFID) --MQTT/HMAC--> Mosquitto --> Python service (verify, blockchain, PostgreSQL) <-- Node.js API <-- React dashboard
+![Prototype du scanner TRACE](images/prototype.png)
+
+ESP32 (RFID) --MQTT/TLS/HMAC--> Mosquitto --> Service Python (vérification, blockchain, PostgreSQL) <-- API Node.js <-- Tableau de bord React
 
 ```
-db/            PostgreSQL schema + demo data (blockchain stored as JSONB, 5 tx per block)
-mosquitto/     MQTT broker config (login + ACL)
-blockchain/    Python: MQTT service + HMAC check + blockchain + small HTTP API (verify / status change)
-backend/       Node.js (Express) REST API, JWT, roles: admin / usine / transport / client
-frontend/      React (Vite) dashboard
-esp32/         Arduino firmware 
+db/            Schéma PostgreSQL + données de démo (blockchain stockée en JSONB, 5 tx par bloc)
+mosquitto/     Configuration du broker MQTT (TLS, login + ACL)
+blockchain/    Python : service MQTT + vérification HMAC + blockchain + petite API HTTP (vérification / changement de statut)
+backend/       API REST Node.js (Express), JWT, rôles : admin / usine / usine_technicien / transport / client
+frontend/      Tableau de bord React (Vite)
+esp32/         Firmware Arduino
+scripts/       Génération des certificats TLS + données de démo
+images/        Images du README
 ```
 
-## 1. Start PostgreSQL + Mosquitto (Docker)
+## 1. Créer les utilisateurs MQTT
 
-Create the MQTT users first (PowerShell, from the project folder):
+Depuis le dossier du projet (PowerShell) :
 ```powershell
 docker run --rm -v "${PWD}/mosquitto:/mosquitto/config" eclipse-mosquitto:2 sh -c "touch /mosquitto/config/passwd && mosquitto_passwd -b /mosquitto/config/passwd server server_pw && mosquitto_passwd -b /mosquitto/config/passwd esp32 esp32_pw"
 ```
-(Linux/Mac: replace `${PWD}` by `$(pwd)`.) Then:
+(Linux/Mac : remplacer `${PWD}` par `$(pwd)`.)
+
+## 2. Générer les certificats TLS
+
+Donner l'adresse IP du PC qui exécute Docker :
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\generate-mqtt-certs.ps1 192.168.110.235
+```
+Les fichiers sont créés dans `mosquitto/tls/`.
+
+**Pour que ça fonctionne, il faut copier le contenu de `ca.crt` dans `esp32/trace_esp32/config.h`**, dans `MQTT_ROOT_CA` :
+```cpp
+static const char MQTT_ROOT_CA[] = R"EOF(-----BEGIN CERTIFICATE-----
+...contenu de ca.crt...
+-----END CERTIFICATE-----
+)EOF";
+```
+Le service Python lit `mosquitto/tls/ca.crt` tout seul. Si l'adresse IP du PC change, il faut régénérer les certificats et recopier le nouveau `ca.crt`.
+
+## 3. Démarrer PostgreSQL + Mosquitto (Docker)
+
+Copier les fichiers `.env` et les remplir (`MQTT_PASS`, `INTERNAL_KEY` identique dans les deux fichiers, `JWT_SECRET`, `ADMIN_PASSWORD`) :
+```powershell
+Copy-Item blockchain\.env.example blockchain\.env
+Copy-Item backend\.env.example backend\.env
+```
+Puis :
 ```
 docker compose up -d
 ```
-The schema and demo data load automatically the first time. To start again from zero: `docker compose down -v`.
+Le schéma et les données de démo se chargent automatiquement au premier démarrage. Pour repartir de zéro : `docker compose down -v`.
 
-DB users: `trace_admin` (owner), `trace_blockchain` (Python service, the "modes" user), `trace_api` (Node API; cannot read HMAC secrets or modify blocks/tag holder).
+Utilisateurs de la base : `trace_admin` (propriétaire), `trace_blockchain` (service Python, l'utilisateur des « modes »), `trace_api` (API Node ; ne peut pas lire les secrets HMAC ni modifier les blocs / le détenteur d'un tag).
 
-## Troubleshooting: no reply from server
+Si vous avez déjà une ancienne base, appliquer les fichiers de `db/migrations/` dans l'ordre (001, 002, 003).
 
-Two MQTT brokers (Windows Mosquitto and Docker) use port 1883, so Python and the ESP32 never connect. Disable the Windows service and keep Docker.
+## Dépannage : pas de réponse du serveur
 
-Run in an administrator PowerShell:
+Deux brokers MQTT (Mosquitto Windows et Docker) utilisent le même port (8883 / 1883), donc Python et l'ESP32 ne se connectent jamais. Désactiver le service Windows et garder Docker.
+
+À exécuter dans un PowerShell administrateur :
 ```powershell
-    netstat -ano | findstr :1883
+    netstat -ano | findstr :8883
     Stop-Service mosquitto
     Set-Service mosquitto -StartupType Disabled
-``` 
+```
 
-Only one process should remain on port 1883. Then restart `python main.py`.
+Un seul processus doit rester sur le port. Puis relancer `python main.py`.
 
-## 2. Python blockchain service
+## 4. Service Python blockchain
 ```
 cd blockchain
 python -m venv venv
-venv\Scripts\activate            
+venv\Scripts\activate
 pip install -r requirements.txt
 python main.py
 ```
 
-
-## 3. Node.js API
+## 5. API Node.js
 ```
 cd backend
 npm install
 npm start
 ```
-First start creates the user **admin / admin123** (change `ADMIN_PASSWORD` in `.env`).
+Au premier démarrage, l'utilisateur **admin** est créé avec le mot de passe `ADMIN_PASSWORD` du fichier `.env`.
 
-## 4. React dashboard
+## 6. Tableau de bord React
 ```
 cd frontend
 npm install
 npm run dev
 ```
-Open http://localhost:5173
+(En cas d'erreur de dépendances : `npm install --legacy-peer-deps`.)
 
-## 5. ESP32
-1. Arduino libraries: **MFRC522**, **LiquidCrystal_I2C**, **PubSubClient**.
-2. Edit `esp32/trace_esp32/config.h`: WiFi name/password and `MQTT_HOST` = LAN IP of the PC running Docker (open port 1883 in the Windows firewall).
-3. Upload `trace_esp32.ino` (Board: ESP32 Dev Module).
+Ouvrir http://localhost:5173
 
-## Full test scenario
-1. Dashboard: login `admin`; **Users** -> create `usine1` (usine), `casa1` (transport, city CASA), `client1` (client).
-2. Login as `client1`: **New order** -> 1x Bearing 6204 -> city CASA -> Send.
-3. Login as `usine1`: **Orders** -> Approve (a working tag from stock is reserved: `02:60:2D:1F`).
-4. ESP32 in mode **TRANSPORT_CASA**: Menu -> **Assign tag** -> scan the fob -> OK. LCD shows `RECORDED / PICKUP`. Order becomes IN_TRANSIT.
-5. ESP32 in the same mode: Menu -> **Delivery** -> scan the fob -> OK. Order becomes DELIVERED.
-6. `client1` sees the full tracking timeline. `usine1` -> **Blockchain** shows pending transactions (x / 5). After 5 transactions a block is sealed. Use **Verify chain integrity**.
+## 7. ESP32
+1. Bibliothèques Arduino : **MFRC522**, **LiquidCrystal_I2C**, **PubSubClient**.
+2. Modifier `esp32/trace_esp32/config.h` : nom/mot de passe WiFi, `MQTT_HOST` = IP LAN du PC qui exécute Docker (ouvrir le port 8883 dans le pare-feu Windows), `MQTT_PASS`, et `MQTT_ROOT_CA` (contenu de `ca.crt`, voir étape 2).
+3. Téléverser `trace_esp32.ino` (Carte : ESP32 Dev Module).
 
-## Rules implemented
-| ESP32 mode | Menu action | Blockchain transaction | Tag result |
+## Scénario de test complet
+1. Tableau de bord : connexion `admin` ; **Users** -> créer `usine1` (usine), `casa1` (transport, ville CASA), `client1` (client).
+2. Connexion `client1` : boutique -> ajouter 1x Bearing 6204 au panier -> adresse + téléphone -> ville CASA -> Envoyer.
+3. Connexion `usine1` : **Orders** -> Approuver (un tag en état de marche du stock est réservé : `02:60:2D:1F`).
+4. ESP32 en mode **TRANSPORT_CASA** : Menu -> **Assign tag** -> scanner le badge -> OK. L'écran LCD affiche `RECORDED / PICKUP`. La commande passe à IN_TRANSIT.
+5. ESP32 dans le même mode : Menu -> **Delivery** -> scanner le badge -> OK. La commande passe à DELIVERED.
+6. `client1` voit toute la chronologie de suivi. `usine1` -> **Blockchain** montre les transactions en attente (x / 5). Après 5 transactions un bloc est scellé. Utiliser **Verify chain integrity**.
+
+## Règles implémentées
+| Mode ESP32 | Action du menu | Transaction blockchain | Résultat sur le tag |
 |---|---|---|---|
-| any | Read tag | none (read only) | shows name / status / holder |
-| USINE_STOCK | Assign | `STOCK_IN` | holder = USINE_STOCK; status EN_MAINTENANCE -> FONCTION; returned tag is released from its order |
-| USINE_TECH | Assign | `MAINTENANCE_IN` | holder = TECHNICIEN, status = EN_MAINTENANCE |
-| TRANSPORT_x | Assign | `PICKUP` | holder = TRANSPORT_x. Only if the tag is reserved for an APPROVED/IN_TRANSIT order and status is FONCTION |
-| TRANSPORT_x | Delivery | `DELIVERY` | holder = CLIENT. Only if this transport holds the tag. Order = DELIVERED when all its tags are delivered |
-| (dashboard) | status change | `STATUS_CHANGE` | FONCTION / PAS_FONCTION / EN_MAINTENANCE |
+| tous | Read tag | aucune (lecture seule) | affiche UID / nom / statut / détenteur |
+| USINE_STOCK | Assign | `STOCK_IN` | détenteur = USINE_STOCK ; statut EN_MAINTENANCE -> FONCTION ; un tag retourné est libéré de sa commande |
+| USINE_STOCK | Overwrite tag | aucune | écrit un UID libre aléatoire sur une carte réinscriptible |
+| USINE_TECH | Assign | `MAINTENANCE_IN` | détenteur = TECHNICIEN, statut = EN_MAINTENANCE |
+| TRANSPORT_x | Assign | `PICKUP` | détenteur = TRANSPORT_x. Seulement si le tag est réservé pour une commande APPROVED/IN_TRANSIT et que le statut est FONCTION |
+| TRANSPORT_x | Delivery | `DELIVERY` | détenteur = CLIENT. Seulement si ce transport détient le tag. Commande = DELIVERED quand tous ses tags sont livrés |
+| (tableau de bord) | changement de statut | `STATUS_CHANGE` | FONCTION / PAS_FONCTION / EN_MAINTENANCE (impossible une fois le tag chez le client) |
 
-Each transaction: `type, from, to, time, uid, uid_esp, price, tag_status, sig`. Price = price of the piece in the catalog.
-Block = `index, time, hash, previousHash, transactions` (5 transactions). Hash = SHA-256 of the canonical JSON.
+Chaque transaction : `type, from, to, time, uid, uid_esp, price, tag_status, sig`. Prix = prix de la pièce dans le catalogue.
+Bloc = `index, time, hash, previousHash, transactions` (5 transactions). Hash = SHA-256 du JSON canonique.
 
-## Security
-- Per-mode HMAC-SHA256: signed text = `mode_id|esp_id|uid|action|counter|ts`.
-- Anti-replay: strictly increasing counter per mode (saved in ESP32 flash) + timestamp window of 120 s (NTP).
-- MQTT: login + ACL (ESP32 can only publish scans / read acks). TLS is not enabled (development).
-- `blocks` table: trigger forbids UPDATE/DELETE, app users only have SELECT/INSERT.
-
-## Troubleshooting
-- **"Replay detected" after erasing the ESP32 flash** (counter restarted): `UPDATE device_keys SET last_counter = 0;`
-- **"Bad signature"**: secret/ID of the mode in `config`/sketch differs from `device_keys`.
-- **"Bad timestamp"**: ESP32 has no NTP time or the PC clock is wrong.
-- **NO SERVER REPLY**: check WiFi, `MQTT_HOST`, firewall, that `python main.py` is running.
-- **Unknown tag**: register it in the dashboard (Tags -> Register a new tag). The UID is shown on the LCD in "Read tag".
-- Mosquitto exits at start: the `passwd` file was not created (step 1).
-
+## Sécurité
+- HMAC-SHA256 par mode : texte signé = `mode_id|esp_id|uid|action|counter|ts`.
+- Anti-rejeu : compteur strictement croissant par mode (sauvegardé dans la flash de l'ESP32) + fenêtre de temps de 120 s (NTP).
+- MQTT : TLS (port 8883) + login + ACL (l'ESP32 peut seulement publier les scans / lire les acquittements). Le port 1883 (sans TLS) est temporaire pour les tests : le supprimer de `mosquitto.conf` avant une vraie utilisation.
+- Table `blocks` : un trigger interdit UPDATE/DELETE, les utilisateurs applicatifs ont seulement SELECT/INSERT.
 

@@ -33,5 +33,3 @@ logs/
 mosquitto/tls/*
 !mosquitto/tls/.gitkeep
 
-# Documentation files are excluded to prevent collaboration conflicts
-*.md
