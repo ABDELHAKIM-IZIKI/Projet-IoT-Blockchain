@@ -380,8 +380,23 @@ void actionRead() {
   String uid = waitTag(15000);
   if (uid == "") { beepError(); lcd4("Cancelled / timeout"); delay(1000); return; }
   beepOk();
+  Serial.println("READ UID: " + uid);
   lcd4("Asking server...", uid);
-  showAck(sendAndWait(uid, "READ"));
+  String ack = sendAndWait(uid, "READ");
+  if (ack.indexOf("\"ok\":true") >= 0) {
+    // known tag: UID on the first line, then name / status / holder
+    beepOk();
+    lcd4("UID " + uid, jsonStr(ack, "l1"), jsonStr(ack, "l2"), jsonStr(ack, "l3"));
+    waitOk();
+  } else if (ack == "") {
+    // no server reply: still show the UID that was read, then the error
+    beepError();
+    lcd4("UID " + uid, "No server reply", "OK = details");
+    waitOk();
+    showAck(ack);
+  } else {
+    showAck(ack);   // e.g. "Unknown tag" + the UID
+  }
 }
 
 // action = "ASSIGN" or "DELIVERY"
