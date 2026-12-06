@@ -309,12 +309,16 @@ app.get("/api/orders", auth, requireRole("client", ...STAFF), wrap(async (req, r
 app.post("/api/orders", auth, requireRole("client"), wrap(async (req, res) => {
   const { delivery_city, items, note } = req.body || {};
   if (!delivery_city || !Array.isArray(items) || !items.length) throw httpError(400, "delivery_city and items required");
+  const address = String(req.body.delivery_address || "").trim();
+  const phone = String(req.body.phone || "").trim();
+  if (address.length < 5 || address.length > 300) throw httpError(400, "Delivery address required (5 to 300 characters)");
+  if (!/^[+0-9 ()./-]{6,20}$/.test(phone)) throw httpError(400, "A valid phone number is required");
   const c = await pool.connect();
   try {
     await c.query("BEGIN");
     const o = await c.query(
-      "INSERT INTO orders (client_id, delivery_city, note) VALUES ($1,$2,$3) RETURNING id",
-      [req.user.id, delivery_city.toUpperCase(), note || ""]);
+      "INSERT INTO orders (client_id, delivery_city, delivery_address, phone, note) VALUES ($1,$2,$3,$4,$5) RETURNING id",
+      [req.user.id, delivery_city.toUpperCase(), address, phone, note || ""]);
     for (const it of items) {
       const q = Number(it.quantity);
       if (!Number.isInteger(q) || q < 1) throw httpError(400, "Invalid quantity");
@@ -397,7 +401,7 @@ app.get("/api/transport/packs", auth, requireRole("transport", "admin"), wrap(as
   const isAdmin = req.user.role === "admin";
   const holder = "TRANSPORT_" + String(req.user.city || "").toUpperCase();
   const { rows } = await pool.query(
-    `SELECT o.id AS order_id, o.delivery_city, o.status AS order_status, u.full_name AS client_name,
+    `SELECT o.id AS order_id, o.delivery_city, o.delivery_address, o.phone, o.status AS order_status, u.full_name AS client_name,
             t.uid, t.name, t.status, t.holder
      FROM tags t JOIN orders o ON o.id = t.order_id JOIN users u ON u.id = o.client_id
      WHERE ${isAdmin ? "t.holder LIKE 'TRANSPORT\\_%'" : "t.holder = $1"}
@@ -407,6 +411,7 @@ app.get("/api/transport/packs", auth, requireRole("transport", "admin"), wrap(as
   for (const r of rows) {
     const key = `${r.order_id}|${r.holder}`;
     packs[key] ??= { order_id: r.order_id, holder: r.holder, delivery_city: r.delivery_city,
+                     delivery_address: r.delivery_address, phone: r.phone,
                      order_status: r.order_status, client_name: r.client_name, tags: [] };
     packs[key].tags.push({ uid: r.uid, name: r.name, status: r.status });
   }

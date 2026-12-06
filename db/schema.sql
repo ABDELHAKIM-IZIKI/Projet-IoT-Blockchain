@@ -26,6 +26,8 @@ CREATE TABLE orders (
   status        TEXT NOT NULL DEFAULT 'PENDING'
                 CHECK (status IN ('PENDING','APPROVED','IN_TRANSIT','DELIVERED','REJECTED','CANCELLED')),
   delivery_city TEXT NOT NULL,
+  delivery_address TEXT NOT NULL DEFAULT '',   -- street address written by the client at checkout
+  phone         TEXT NOT NULL DEFAULT '',
   note          TEXT NOT NULL DEFAULT '',
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
