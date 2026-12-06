@@ -11,5 +11,7 @@ MQTT_USER = os.getenv("MQTT_USER", "server")
 MQTT_PASS = os.getenv("MQTT_PASS", "server_pw")
 BLOCK_SIZE = int(os.getenv("BLOCK_SIZE", "5"))        # transactions per block
 MAX_CLOCK_SKEW = 120                                    # seconds allowed between ESP32 time and server time
-INTERNAL_KEY = os.getenv("INTERNAL_KEY", "change-me-internal-key")
+INTERNAL_KEY = os.getenv("INTERNAL_KEY") or ("change-me-internal-key" if os.getenv("ENV", "development") != "production" else "")
+if not INTERNAL_KEY:
+    raise RuntimeError("INTERNAL_KEY must be configured in production")
 API_PORT = int(os.getenv("API_PORT", "8000"))

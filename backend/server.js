@@ -1,17 +1,33 @@
 require("dotenv").config();
+const http = require("http");
 const express = require("express");
 const cors = require("cors");
 const bcrypt = require("bcryptjs");
+const { WebSocketServer, WebSocket } = require("ws");
 const pool = require("./db");
-const { auth, requireRole, signToken, httpError } = require("./auth");
+const { auth, requireRole, signToken, verifyToken, httpError } = require("./auth");
 
 const app = express();
-app.use(cors());
-app.use(express.json());
+app.disable("x-powered-by");
+const allowedOrigins = (process.env.CORS_ORIGIN || "http://localhost:5173,http://127.0.0.1:5173")
+  .split(",").map((origin) => origin.trim()).filter(Boolean);
+app.use(cors({ origin: allowedOrigins }));
+app.use(express.json({ limit: "100kb" }));
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  next();
+});
 
 const wrap = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 const STAFF = ["usine", "admin"];
 const publicUser = (u) => ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, city: u.city });
+const emitRealtime = (type, data = {}) => pool.query("SELECT pg_notify('trace_events', $1)", [JSON.stringify({ type, ...data })]).catch((err) => console.error("Realtime event error:", err.message));
+
+app.get("/health", (_req, res) => res.json({ ok: true, service: "trace-api" }));
+
+const internalKey = process.env.INTERNAL_KEY || (process.env.NODE_ENV === "production" ? null : "change-me-internal-key");
+if (!internalKey) throw new Error("INTERNAL_KEY must be configured in production");
 
 // ================= AUTH =================
 app.post("/api/auth/login", wrap(async (req, res) => {
@@ -130,7 +146,7 @@ app.post("/api/tags/:uid/status", auth, requireRole(...STAFF), wrap(async (req, 
   const base = process.env.BLOCKCHAIN_URL || "http://127.0.0.1:8000";
   const r = await fetch(`${base}/internal/status`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Internal-Key": process.env.INTERNAL_KEY || "change-me-internal-key" },
+    headers: { "Content-Type": "application/json", "X-Internal-Key": internalKey },
     body: JSON.stringify({ uid: req.params.uid, status: req.body.status, by: req.user.username }),
   }).catch(() => { throw httpError(502, "Blockchain service unreachable"); });
   const data = await r.json().catch(() => ({}));
@@ -175,6 +191,7 @@ app.post("/api/orders", auth, requireRole("client"), wrap(async (req, res) => {
       await c.query("INSERT INTO order_items (order_id, part_id, quantity) VALUES ($1,$2,$3)", [o.rows[0].id, it.part_id, q]);
     }
     await c.query("COMMIT");
+    emitRealtime("order.created", { id: o.rows[0].id });
     res.status(201).json({ id: o.rows[0].id });
   } catch (e) {
     await c.query("ROLLBACK");
@@ -217,6 +234,7 @@ app.post("/api/orders/:id/approve", auth, requireRole(...STAFF), wrap(async (req
     }
     await c.query("UPDATE orders SET status = 'APPROVED', updated_at = now() WHERE id = $1", [o.id]);
     await c.query("COMMIT");
+    emitRealtime("order.updated", { id: o.id, status: "APPROVED" });
     res.json({ ok: true });
   } catch (e) {
     await c.query("ROLLBACK");
@@ -230,6 +248,7 @@ app.post("/api/orders/:id/reject", auth, requireRole(...STAFF), wrap(async (req,
   const r = await pool.query(
     "UPDATE orders SET status='REJECTED', updated_at=now() WHERE id=$1 AND status='PENDING' RETURNING id", [req.params.id]);
   if (!r.rowCount) throw httpError(400, "Order not found or not pending");
+  emitRealtime("order.updated", { id: req.params.id, status: "REJECTED" });
   res.json({ ok: true });
 }));
 
@@ -238,6 +257,7 @@ app.post("/api/orders/:id/cancel", auth, requireRole("client"), wrap(async (req,
     "UPDATE orders SET status='CANCELLED', updated_at=now() WHERE id=$1 AND client_id=$2 AND status='PENDING' RETURNING id",
     [req.params.id, req.user.id]);
   if (!r.rowCount) throw httpError(400, "Only your pending orders can be cancelled");
+  emitRealtime("order.updated", { id: req.params.id, status: "CANCELLED" });
   res.json({ ok: true });
 }));
 
@@ -265,8 +285,8 @@ app.get("/api/transport/packs", auth, requireRole("transport", "admin"), wrap(as
 
 // ================= BLOCKCHAIN =================
 app.get("/api/blocks", auth, requireRole(...STAFF), wrap(async (req, res) => {
-  const limit = Math.min(Number(req.query.limit) || 20, 100);
-  const offset = Number(req.query.offset) || 0;
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 20, 1), 100);
+  const offset = Math.max(Number.parseInt(req.query.offset, 10) || 0, 0);
   const { rows } = await pool.query(
     `SELECT idx, ts, hash, previous_hash, jsonb_array_length(transactions)::int AS tx_count
      FROM blocks ORDER BY idx DESC LIMIT $1 OFFSET $2`, [limit, offset]);
@@ -281,13 +301,13 @@ app.get("/api/blocks/:idx", auth, requireRole(...STAFF), wrap(async (req, res) =
 
 app.get("/api/blockchain/pending", auth, requireRole(...STAFF), wrap(async (req, res) => {
   const { rows } = await pool.query("SELECT count(*)::int AS pending FROM transactions_index WHERE block_idx IS NULL");
-  res.json({ pending: rows[0].pending, blockSize: Number(process.env.BLOCK_SIZE) || 50 });
+  res.json({ pending: rows[0].pending, blockSize: Number(process.env.BLOCK_SIZE) || 5 });
 }));
 
 app.get("/api/blockchain/verify", auth, requireRole(...STAFF), wrap(async (req, res) => {
   const base = process.env.BLOCKCHAIN_URL || "http://127.0.0.1:8000";
   const r = await fetch(`${base}/verify`, {
-    headers: { "X-Internal-Key": process.env.INTERNAL_KEY || "change-me-internal-key" },
+    headers: { "X-Internal-Key": internalKey },
   }).catch(() => { throw httpError(502, "Blockchain service unreachable"); });
   if (!r.ok) throw httpError(502, "Blockchain service error");
   res.json(await r.json());
@@ -300,17 +320,64 @@ app.use((err, req, res, next) => {
   if (status === 500) console.error(err);
   res.status(status).json({ error: message });
 });
+app.use((_req, res) => res.status(404).json({ error: "Route not found" }));
+
+// ================= REALTIME =================
+function configureRealtime(server) {
+  const clients = new Set();
+  const wss = new WebSocketServer({ server, path: "/api/live" });
+  wss.on("connection", (socket) => {
+    let authenticated = false;
+    const timeout = setTimeout(() => socket.close(1008, "Authentication required"), 5000);
+    socket.on("message", (raw) => {
+      try {
+        const message = JSON.parse(raw.toString());
+        if (message.type !== "auth" || typeof message.token !== "string") throw new Error("Invalid auth message");
+        socket.user = verifyToken(message.token);
+        authenticated = true;
+        clearTimeout(timeout);
+        clients.add(socket);
+        socket.send(JSON.stringify({ type: "ready" }));
+      } catch {
+        socket.close(1008, "Invalid token");
+      }
+    });
+    socket.on("close", () => { clearTimeout(timeout); clients.delete(socket); });
+  });
+
+  const broadcast = (event) => {
+    const message = JSON.stringify({ type: "trace:update", event });
+    for (const socket of clients) {
+      if (socket.readyState === WebSocket.OPEN) socket.send(message);
+    }
+  };
+  pool.connect().then((listener) => {
+    listener.on("notification", (notification) => {
+      try { broadcast(JSON.parse(notification.payload)); } catch { /* Ignore malformed notifications. */ }
+    });
+    listener.on("error", (err) => console.error("Realtime listener error:", err.message));
+    return listener.query("LISTEN trace_events");
+  }).catch((err) => console.error("Realtime listener unavailable:", err.message));
+}
 
 // ================= START =================
 async function seedAdmin() {
   const { rows } = await pool.query("SELECT 1 FROM users LIMIT 1");
   if (rows.length) return;
-  const hash = await bcrypt.hash(process.env.ADMIN_PASSWORD || "admin123", 10);
+  const password = process.env.ADMIN_PASSWORD;
+  if (!password && process.env.NODE_ENV === "production") {
+    throw new Error("ADMIN_PASSWORD must be configured in production");
+  }
+  const hash = await bcrypt.hash(password || "admin123", 10);
   await pool.query("INSERT INTO users (username, password_hash, full_name, role) VALUES ('admin', $1, 'Administrator', 'admin')", [hash]);
-  console.log("Default admin created: admin / " + (process.env.ADMIN_PASSWORD || "admin123"));
+  console.log("Default admin created. Set ADMIN_PASSWORD before deploying.");
 }
 
 const PORT = process.env.PORT || 3000;
 seedAdmin()
-  .then(() => app.listen(PORT, () => console.log(`API on http://localhost:${PORT}`)))
+  .then(() => {
+    const server = http.createServer(app);
+    configureRealtime(server);
+    server.listen(PORT, () => console.log(`API on http://localhost:${PORT}`));
+  })
   .catch((e) => { console.error("Cannot start:", e.message); process.exit(1); });

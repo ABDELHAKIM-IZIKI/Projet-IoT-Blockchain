@@ -2,8 +2,8 @@ import { useState } from "react";
 import { api, usePoll, fmt } from "../api";
 
 export default function Chain() {
-  const { data: pending } = usePoll(() => api("/blockchain/pending"), [], 5000);
-  const { data: blocks, error } = usePoll(() => api("/blocks?limit=30"), [], 5000);
+  const { data: pending } = usePoll(() => api("/blockchain/pending"), [], 30000);
+  const { data: blocks, error } = usePoll(() => api("/blocks?limit=30"), [], 30000);
   const [verify, setVerify] = useState(null);
   const [open, setOpen] = useState(null);
 

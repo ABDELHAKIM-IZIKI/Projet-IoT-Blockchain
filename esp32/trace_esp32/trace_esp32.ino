@@ -18,6 +18,7 @@
 #include <Preferences.h>
 #include <mbedtls/md.h>
 #include <WiFi.h>
+#include <WiFiClientSecure.h>
 #include <PubSubClient.h>
 #include <time.h>
 #include "config.h"
@@ -32,7 +33,7 @@
 MFRC522 rfid(RFID_SS_PIN, RFID_RST_PIN);
 LiquidCrystal_I2C lcd(0x27, 20, 4);   // try 0x3F if the screen stays blank
 Preferences prefs;
-WiFiClient wifiClient;
+WiFiClientSecure wifiClient;
 PubSubClient mqtt(wifiClient);
 
 // ---------------- MODES (one ESP32, several IDs + secrets) ----------------
@@ -134,6 +135,7 @@ String hmacSha256Hex(const char* secretHex, const String &msg) {
 // ---------------- NETWORK ----------------
 volatile bool ackReady = false;
 String ackJson;
+String ackEspId;
 String netErr = "";   // which step failed: WiFi / MQTT / PUB / ACK (shown on the LCD)
 
 // tiny JSON helpers (the server sends compact JSON, no spaces)
@@ -153,7 +155,9 @@ long jsonNum(const String &j, const char* key) {
 }
 
 void onMqtt(char* topic, byte* payload, unsigned int len) {
-  if (String(topic) != String("trace/") + MODES[currentMode].espId + "/ack") return;  // only our current ID
+  String topicValue = String(topic);
+  if (!topicValue.startsWith("trace/") || !topicValue.endsWith("/ack")) return;
+  ackEspId = topicValue.substring(6, topicValue.length() - 4);
   ackJson = "";
   for (unsigned int i = 0; i < len; i++) ackJson += (char)payload[i];
   ackReady = true;
@@ -182,9 +186,67 @@ bool mqttConnect() {
   mqtt.setCallback(onMqtt);
   mqtt.setBufferSize(512);
   mqtt.setKeepAlive(60);
+  wifiClient.setCACert(MQTT_ROOT_CA);
   String cid = "esp32-" + String((uint32_t)ESP.getEfuseMac(), HEX);
   if (!mqtt.connect(cid.c_str(), MQTT_USER, MQTT_PASS)) return false;
   mqtt.subscribe("trace/+/ack");
+  return true;
+}
+
+String queueKey(uint8_t index) { return String("q") + index; }
+uint8_t queueCount() { return prefs.getUChar("qcount", 0); }
+uint8_t queueHead() { return prefs.getUChar("qhead", 0); }
+
+bool queueMessage(const String &json) {
+  uint8_t count = queueCount();
+  if (count >= OFFLINE_QUEUE_CAPACITY) return false;
+  uint8_t slot = (queueHead() + count) % OFFLINE_QUEUE_CAPACITY;
+  if (prefs.putString(queueKey(slot).c_str(), json) == 0) return false;
+  prefs.putUChar("qcount", count + 1);
+  return true;
+}
+
+String queuedMessage() {
+  return queueCount() ? prefs.getString(queueKey(queueHead()).c_str(), "") : "";
+}
+
+void dequeueMessage() {
+  uint8_t count = queueCount();
+  if (!count) return;
+  uint8_t head = (queueHead() + 1) % OFFLINE_QUEUE_CAPACITY;
+  prefs.remove(queueKey(queueHead()).c_str());
+  prefs.putUChar("qhead", head);
+  prefs.putUChar("qcount", count - 1);
+}
+
+String publishAndWait(const String &json, const String &espId, long expectedCounter) {
+  ackReady = false;
+  ackEspId = "";
+  String topic = String("trace/") + espId + "/scan";
+  if (!mqtt.publish(topic.c_str(), json.c_str())) { netErr = "PUB"; return ""; }
+  unsigned long start = millis();
+  while (millis() - start < 6000) {
+    mqtt.loop();
+    if (ackReady) {
+      long c = jsonNum(ackJson, "counter");
+      if (ackEspId == espId && (c == expectedCounter || c == 0)) return ackJson;
+      ackReady = false;
+    }
+    delay(10);
+  }
+  netErr = "ACK";
+  return "";
+}
+
+bool flushOfflineQueue() {
+  while (queueCount() > 0) {
+    String json = queuedMessage();
+    String espId = jsonStr(json, "esp_id");
+    long counter = jsonNum(json, "counter");
+    if (json == "" || espId == "" || counter < 0) { dequeueMessage(); continue; }
+    if (publishAndWait(json, espId, counter) == "") return false;
+    dequeueMessage();
+  }
   return true;
 }
 
@@ -196,14 +258,16 @@ bool ensureNet() {
     lcd4("Connecting MQTT...");
     if (!mqttConnect()) { netErr = "MQTT"; return false; }
   }
+  if (queueCount() > 0 && !flushOfflineQueue()) return false;
   return true;
 }
 
 // Sign + publish a scan, then wait for the server ACK. Returns the ACK JSON or "" (no reply).
 String sendAndWait(const String &uid, const char* action) {
   netErr = "";
-  if (!ensureNet()) return "";
   Mode &m = MODES[currentMode];
+  bool online = ensureNet();
+  if (time(nullptr) < 1700000000) { netErr = "TIME"; return ""; }
 
   String ckey = String("cnt") + m.id;                 // anti-replay counter, one per mode, saved in flash
   uint32_t counter = prefs.getUInt(ckey.c_str(), 0) + 1;
@@ -219,21 +283,13 @@ String sendAndWait(const String &uid, const char* action) {
                 ",\"sig\":\"" + sig + "\"}";
 
   Serial.println("TX: " + json);
-  ackReady = false;
-  if (!mqtt.publish((String("trace/") + m.espId + "/scan").c_str(), json.c_str())) { netErr = "PUB"; return ""; }
-
-  unsigned long start = millis();
-  while (millis() - start < 6000) {
-    mqtt.loop();
-    if (ackReady) {
-      long c = jsonNum(ackJson, "counter");
-      if (c == (long)counter || c == 0) { Serial.println("RX: " + ackJson); return ackJson; }  // 0 = server error without counter
-      ackReady = false;
-    }
-    delay(10);
+  if (!online) {
+    if (!strcmp(action, "READ")) return "";
+    if (!queueMessage(json)) { netErr = "FULL"; return ""; }
+    return "{\"ok\":true,\"msg\":\"QUEUED OFFLINE\",\"counter\":" + String(counter) +
+           ",\"l1\":\"Saved on device\",\"l2\":\"Will sync when online\",\"l3\":\"Pending " + String(queueCount()) + "\"}";
   }
-  netErr = "ACK";
-  return "";
+  return publishAndWait(json, m.espId, counter);
 }
 
 void waitOk() { while (!buttonPressed(BTN2_PIN)) delay(10); }

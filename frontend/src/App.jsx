@@ -25,12 +25,26 @@ export default function App() {
     api("/me").then(setUser).catch(() => setToken(null)).finally(() => setReady(true));
   }, []);
 
-  if (!ready) return <p style={{ padding: 20 }}>Loading...</p>;
+  useEffect(() => {
+    if (!user) return undefined;
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(`${protocol}//${window.location.host}/api/live`);
+    socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "auth", token: localStorage.getItem("token") })));
+    socket.addEventListener("message", (event) => {
+      try {
+        if (JSON.parse(event.data).type === "trace:update") window.dispatchEvent(new Event("trace:update"));
+      } catch { /* Ignore malformed realtime messages. */ }
+    });
+    return () => socket.close();
+  }, [user]);
+
+  if (!ready) return <div className="loading-screen"><div className="brand-mark">T</div><p>Preparing your workspace…</p></div>;
   if (!user) return <Login onLogin={setUser} />;
 
   const nav = NAV[user.role];
   const current = page || nav[0][0];
   const logout = () => { setToken(null); setUser(null); setPage(null); };
+  const currentLabel = nav.find(([key]) => key === current)?.[1] || "Workspace";
 
   const pages = {
     catalog: <Catalog onDone={() => setPage("orders")} />,
@@ -43,18 +57,26 @@ export default function App() {
   };
 
   return (
-    <>
-      <header>
-        <h1>Trace</h1>
-        <nav>
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark">T</span><span><b>Trace</b><small>chain of custody</small></span></div>
+        <div className="workspace-label">Workspace</div>
+        <nav className="side-nav" aria-label="Main navigation">
           {nav.map(([key, label]) => (
-            <button key={key} className={key === current ? "active" : ""} onClick={() => setPage(key)}>{label}</button>
+            <button key={key} className={key === current ? "active" : ""} onClick={() => setPage(key)}>
+              <span className={`nav-dot nav-${key}`} aria-hidden="true" />{label}
+            </button>
           ))}
         </nav>
-        <span>{user.full_name || user.username} ({user.role}{user.city ? " " + user.city : ""})</span>
-        <button onClick={logout}>Logout</button>
-      </header>
-      <main>{pages[current]}</main>
-    </>
+        <div className="sidebar-footer"><span className="live-dot" /> Systems operational</div>
+      </aside>
+      <div className="app-main">
+        <header className="topbar">
+          <div><p className="eyebrow">Trace / {user.role}</p><h1>{currentLabel}</h1></div>
+          <div className="profile"><span className="avatar">{(user.full_name || user.username).slice(0, 1).toUpperCase()}</span><span><b>{user.full_name || user.username}</b><small>{user.city || "Trace account"}</small></span><button className="logout" onClick={logout}>Log out</button></div>
+        </header>
+        <main className="page-content">{pages[current]}</main>
+      </div>
+    </div>
   );
 }

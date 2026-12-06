@@ -10,6 +10,7 @@ Reply (JSON on  trace/<esp_id>/ack), compact, ASCII, lines <= 20 chars for the L
 """
 import hashlib
 import hmac
+import json
 import logging
 import time
 
@@ -19,6 +20,11 @@ from config import BLOCK_SIZE, MAX_CLOCK_SKEW
 
 log = logging.getLogger("handler")
 STATUSES = ("FONCTION", "PAS_FONCTION", "EN_MAINTENANCE")
+
+
+def notify(cur, event_type, **data):
+    """Emit a small committed-event payload for dashboard subscribers."""
+    cur.execute("SELECT pg_notify('trace_events', %s)", (json.dumps({"type": event_type, **data}),))
 
 
 def clean(s, n=20):
@@ -181,6 +187,8 @@ def act(cur, ctx, counter):
     block_idx = blockchain.add_transaction(cur, tx)
     if order_id is not None:
         update_order_status(cur, order_id)
+        notify(cur, "order.updated", id=order_id)
+    notify(cur, "tag.updated", uid=uid, transaction=tx_type)
 
     if block_idx is not None:
         l3 = f"Block #{block_idx} sealed"
@@ -219,3 +227,4 @@ def change_status(uid, new_status, by):
             "sig": "",
         }
         blockchain.add_transaction(cur, tx)
+        notify(cur, "tag.updated", uid=uid, transaction="STATUS_CHANGE")
