@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, setToken } from "./api";
 import Login from "./pages/Login.jsx";
+import Landing from "./pages/Landing.jsx";
 import Catalog from "./pages/Catalog.jsx";
 import Orders from "./pages/Orders.jsx";
 import Packs from "./pages/Packs.jsx";
@@ -22,6 +23,7 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [ready, setReady] = useState(false);
   const [page, setPage] = useState(null);
+  const [showLogin, setShowLogin] = useState(false);   // visitors see the landing page first
 
   useEffect(() => {
     api("/me").then(setUser).catch(() => setToken(null)).finally(() => setReady(true));
@@ -41,11 +43,12 @@ export default function App() {
   }, [user]);
 
   if (!ready) return <div className="loading-screen"><div className="brand-mark">T</div><p>Preparing your workspace…</p></div>;
-  if (!user) return <Login onLogin={setUser} />;
+  if (!user && !showLogin) return <Landing onLogin={() => setShowLogin(true)} />;
+  if (!user) return <Login onLogin={setUser} onBack={() => setShowLogin(false)} />;
 
   const nav = NAV[user.role];
   const current = page || nav[0][0];
-  const logout = () => { setToken(null); setUser(null); setPage(null); };
+  const logout = () => { setToken(null); setUser(null); setPage(null); setShowLogin(false); };
   const currentLabel = nav.find(([key]) => key === current)?.[1] || "Workspace";
 
   const pages = {

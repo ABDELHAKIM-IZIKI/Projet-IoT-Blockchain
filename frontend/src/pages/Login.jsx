@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, setToken } from "../api";
 
-export default function Login({ onLogin }) {
+export default function Login({ onLogin, onBack }) {
   const [register, setRegister] = useState(false);
   const [f, setF] = useState({ username: "", password: "", full_name: "" });
   const [error, setError] = useState("");
@@ -29,6 +29,7 @@ export default function Login({ onLogin }) {
         </button>
       </form>
       {error && <p className="error">{error}</p>}
+      {onBack && <p><button type="button" className="link-btn back-link" onClick={onBack}>Back to the home page</button></p>}
     </div>
   );
 }

@@ -124,6 +124,19 @@ app.get("/api/parts", auth, wrap(async (req, res) => {
   res.json(rows);
 }));
 
+// Landing page (visitors who are not logged in): read-only catalog, no exact stock numbers.
+app.get("/api/public/parts", wrap(async (_req, res) => {
+  const { rows } = await pool.query(
+    `SELECT p.id, p.name, p.description, p.price, p.category,
+            (p.image IS NOT NULL) AS has_image,
+            CASE WHEN p.image IS NULL THEN NULL ELSE substr(md5(p.image), 1, 10) END AS image_v,
+            EXISTS (SELECT 1 FROM tags t WHERE t.part_id = p.id AND t.order_id IS NULL
+                    AND t.holder = 'USINE_STOCK' AND t.status = 'FONCTION') AS available
+     FROM parts p ORDER BY p.id`
+  );
+  res.json(rows);
+}));
+
 // Public on purpose: an <img> tag cannot send the login token, and product photos are not sensitive.
 app.get("/api/parts/:id/image", wrap(async (req, res) => {
   const { rows } = await pool.query("SELECT image, image_type FROM parts WHERE id = $1", [partId(req)]);
