@@ -34,3 +34,5 @@ mosquitto/tls/*
 
 # Documentation files are excluded to prevent collaboration conflicts
 *.md
+
+notes.txt
