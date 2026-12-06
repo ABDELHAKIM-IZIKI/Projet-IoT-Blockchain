@@ -90,3 +90,9 @@ code { background: #edf3f3; padding: 2px 5px; border-radius: 4px; font-size: 11p
 .stock-number span { font-size: 11px; color: #4d6a3a; }
 @media (max-width: 760px) { .product-form { grid-template-columns: 1fr; grid-template-rows: none; } .pf-photo { grid-row: auto; } .pf-actions { grid-column: auto; } }
 @media (prefers-reduced-motion: reduce) { .product-card { transition: none; } }
+
+.search-row { display: flex; gap: 8px; align-items: center; margin: 4px 0 14px; }
+.search-input { flex: 1; min-width: 0; max-width: 520px; margin-bottom: 12px; }
+.search-row .search-input { margin-bottom: 0; }
+.uid-hit { margin: 0 0 8px; font-size: 13px; color: #0f5f6b; }
+.uid-hit code { background: #e8f1f3; padding: 1px 5px; border-radius: 4px; }

@@ -124,6 +124,7 @@ export default function Products() {
   const [msg, setMsg] = useState({ type: "", text: "" });
   const [confirmDel, setConfirmDel] = useState(null);
   const [openId, setOpenId] = useState(null);
+  const [search, setSearch] = useState("");
 
   const formRef = useRef(null);
   const panelRef = useRef(null);
@@ -199,6 +200,14 @@ export default function Products() {
     setConfirmDel(null);
   };
 
+  // Search: name / category / description, or a tag UID (partial, with or without colons)
+  const q = search.trim().toLowerCase();
+  const qHex = q.replace(/[^0-9a-f]/g, "");
+  const uidHit = (t) => q.length > 0 && qHex.length >= 2 && t.uid.replace(/:/g, "").toLowerCase().includes(qHex) && /^[0-9a-f:\s-]+$/.test(q);
+  const shownParts = (parts || []).filter((p) => !q
+    || `${p.name} ${p.category} ${p.description || ""}`.toLowerCase().includes(q)
+    || (tags || []).some((t) => t.part_id === p.id && uidHit(t)));
+
   const shownPhoto = filePreview || (editedPart && !removePhoto ? partImage(editedPart) : null);
   const canSave = form.name.trim() && form.price !== "" && Number(form.price) >= 0 && !busy;
 
@@ -240,15 +249,23 @@ export default function Products() {
       )}
 
       <div className="card">
-        <h2>Products ({(parts || []).length})</h2>
+        <h2>Products ({q ? `${shownParts.length} of ${(parts || []).length}` : (parts || []).length})</h2>
+        <div className="search-row">
+          <input type="search" className="search-input" placeholder="Search by name, category or tag UID (e.g. 02:60:2D:1F)" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search products" />
+          {search && <button className="btn secondary" type="button" onClick={() => setSearch("")}>Clear</button>}
+        </div>
         {parts && parts.length === 0 && <p className="muted">No product yet. Add the first one above.</p>}
+        {parts && parts.length > 0 && shownParts.length === 0 && <p className="muted">No product or tag matches &quot;{search}&quot;.</p>}
         <div className="product-grid">
-          {(parts || []).map((p) => (
+          {shownParts.map((p) => (
             <article key={p.id} className={"product-card" + (openId === p.id ? " selected" : "")}>
               <Photo part={p} />
               <div className="product-body">
                 <div className="product-title"><h3>{p.name}</h3><span className="badge">{p.category}</span></div>
                 <p className="muted product-desc">{p.description || "No description"}</p>
+                {q && (tags || []).filter((t) => t.part_id === p.id && uidHit(t)).slice(0, 3).map((t) => (
+                  <p key={t.uid} className="uid-hit">Tag <code>{t.uid}</code> - {t.status}, {t.holder}</p>
+                ))}
                 <div className="product-meta">
                   <b>{Number(p.price).toFixed(2)}</b>
                   <span className={"stock-chip " + (p.in_stock > 0 ? "ok" : "out")}>{p.in_stock > 0 ? `${p.in_stock} in stock` : "Out of stock"}</span>

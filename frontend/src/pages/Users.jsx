@@ -25,6 +25,7 @@ export default function Users({ me }) {
         <input placeholder="Full name" value={f.full_name} onChange={set("full_name")} />
         <select value={f.role} onChange={set("role")}>
           <option value="client">client</option><option value="usine">usine</option>
+          <option value="usine_technicien">usine_technicien</option>
           <option value="transport">transport</option><option value="admin">admin</option>
         </select>
         {f.role === "transport" && <select value={f.city} onChange={set("city")}>{CITIES.map((c) => <option key={c}>{c}</option>)}</select>}

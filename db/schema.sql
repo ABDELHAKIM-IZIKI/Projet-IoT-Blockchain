@@ -5,7 +5,7 @@ CREATE TABLE users (
   username      TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
   full_name     TEXT NOT NULL DEFAULT '',
-  role          TEXT NOT NULL CHECK (role IN ('admin','usine','transport','client')),
+  role          TEXT NOT NULL CHECK (role IN ('admin','usine','usine_technicien','transport','client')),
   city          TEXT,                         -- transport users: AGADIR, MARRAKECH, CASA, RABAT
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );

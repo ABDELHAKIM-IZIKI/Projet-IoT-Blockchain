@@ -7,10 +7,13 @@ export default function Catalog({ onDone }) {
   const [city, setCity] = useState(CITIES[0]);
   const [note, setNote] = useState("");
   const [category, setCategory] = useState("All");
+  const [search, setSearch] = useState("");
   const [msg, setMsg] = useState({ type: "", text: "" });
 
   const categories = useMemo(() => ["All", ...[...new Set((parts || []).map((p) => p.category))].sort()], [parts]);
-  const shown = (parts || []).filter((p) => category === "All" || p.category === category);
+  const q = search.trim().toLowerCase();
+  const shown = (parts || []).filter((p) => (category === "All" || p.category === category)
+    && (!q || `${p.name} ${p.category} ${p.description || ""}`.toLowerCase().includes(q)));
 
   const items = Object.entries(qty).filter(([, q]) => Number(q) > 0).map(([part_id, q]) => ({ part_id: Number(part_id), quantity: Number(q) }));
   const total = (parts || []).reduce((s, p) => s + Number(p.price) * Number(qty[p.id] || 0), 0);
@@ -28,6 +31,8 @@ export default function Catalog({ onDone }) {
     <div className="card">
       <h2>Pieces catalog - create an order</h2>
       {error && <p className="error">{error}</p>}
+      <input type="search" className="search-input" placeholder="Search products by name or category" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search products" />
+      {parts && parts.length > 0 && shown.length === 0 && <p className="muted">No product matches your search.</p>}
       {categories.length > 2 && (
         <div className="chips" role="group" aria-label="Filter by category">
           {categories.map((c) => (

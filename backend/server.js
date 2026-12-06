@@ -92,6 +92,7 @@ app.get("/api/users", auth, requireRole("admin"), wrap(async (req, res) => {
 app.post("/api/users", auth, requireRole("admin"), wrap(async (req, res) => {
   const { username, password, full_name, role, city } = req.body || {};
   if (!username || !password || password.length < 6) throw httpError(400, "Username and password (min 6) required");
+  if (!["admin", "usine", "usine_technicien", "transport", "client"].includes(role)) throw httpError(400, "Invalid role");
   if (role === "transport" && !city) throw httpError(400, "City required for transport users");
   const hash = await bcrypt.hash(password, 10);
   const { rows } = await pool.query(
@@ -243,6 +244,34 @@ app.post("/api/tags/:uid/status", auth, requireRole(...STAFF), wrap(async (req, 
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Internal-Key": internalKey },
     body: JSON.stringify({ uid: req.params.uid, status: req.body.status, by: req.user.username }),
+  }).catch(() => { throw httpError(502, "Blockchain service unreachable"); });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw httpError(r.status === 401 ? 502 : r.status, data.detail || "Blockchain service error");
+  res.json({ ok: true });
+}));
+
+// ================= MAINTENANCE (usine_technicien) =================
+// The technician only sees tags that are EN_MAINTENANCE and can close the repair:
+// FONCTION (repaired) or PAS_FONCTION (cannot be repaired). The change goes through the blockchain service.
+app.get("/api/maintenance", auth, requireRole("usine_technicien"), wrap(async (req, res) => {
+  const { rows } = await pool.query(
+    `SELECT t.uid, t.name, t.holder, p.name AS part_name, p.category
+     FROM tags t LEFT JOIN parts p ON p.id = t.part_id
+     WHERE t.status = 'EN_MAINTENANCE' ORDER BY t.created_at, t.uid`);
+  res.json(rows);
+}));
+
+app.post("/api/maintenance/:uid/repair", auth, requireRole("usine_technicien"), wrap(async (req, res) => {
+  const status = req.body?.status;
+  if (!["FONCTION", "PAS_FONCTION"].includes(status)) throw httpError(400, "Status must be FONCTION or PAS_FONCTION");
+  const { rows } = await pool.query("SELECT status FROM tags WHERE uid = $1", [req.params.uid]);
+  if (!rows[0]) throw httpError(404, "Tag not found");
+  if (rows[0].status !== "EN_MAINTENANCE") throw httpError(409, "This tag is not in maintenance");
+  const base = process.env.BLOCKCHAIN_URL || "http://127.0.0.1:8000";
+  const r = await fetch(`${base}/internal/status`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Internal-Key": internalKey },
+    body: JSON.stringify({ uid: req.params.uid, status, by: req.user.username }),
   }).catch(() => { throw httpError(502, "Blockchain service unreachable"); });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw httpError(r.status === 401 ? 502 : r.status, data.detail || "Blockchain service error");

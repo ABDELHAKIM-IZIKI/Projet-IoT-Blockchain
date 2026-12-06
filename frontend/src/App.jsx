@@ -8,10 +8,12 @@ import Tags from "./pages/Tags.jsx";
 import Chain from "./pages/Chain.jsx";
 import Products from "./pages/Products.jsx";
 import Users from "./pages/Users.jsx";
+import Maintenance from "./pages/Maintenance.jsx";
 
 const NAV = {
   client: [["catalog", "New order"], ["orders", "My orders & tracking"]],
   usine: [["orders", "Orders"], ["products", "Products"], ["tags", "Tags"], ["chain", "Blockchain"]],
+  usine_technicien: [["maintenance", "Maintenance"]],
   transport: [["packs", "Packs"]],
   admin: [["orders", "Orders"], ["products", "Products"], ["tags", "Tags"], ["chain", "Blockchain"], ["packs", "Transport"], ["users", "Users"]],
 };
@@ -54,6 +56,7 @@ export default function App() {
     chain: <Chain />,
     products: <Products />,
     users: <Users me={user} />,
+    maintenance: <Maintenance />,
   };
 
   return (
