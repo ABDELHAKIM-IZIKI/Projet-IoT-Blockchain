@@ -459,6 +459,27 @@ bool reselectTag(const String &expectedUid) {
   return false;
 }
 
+// Gen2 ("CUID") tags: block 0 can be written directly with the normal key. Normal cards refuse it.
+bool writeUidGen2(const byte *nb) {
+  MFRC522::MIFARE_Key key;
+  for (byte i = 0; i < 6; i++) key.keyByte[i] = 0xFF;
+  if (rfid.PCD_Authenticate(MFRC522::PICC_CMD_MF_AUTH_KEY_A, 0, &key, &(rfid.uid)) != MFRC522::STATUS_OK) {
+    Serial.println("Gen2: authentication on block 0 failed");
+    return false;
+  }
+  byte block[18];
+  byte size = sizeof(block);
+  if (rfid.MIFARE_Read(0, block, &size) != MFRC522::STATUS_OK) {
+    Serial.println("Gen2: cannot read block 0");
+    return false;
+  }
+  for (int i = 0; i < 4; i++) block[i] = nb[i];
+  block[4] = nb[0] ^ nb[1] ^ nb[2] ^ nb[3];            // BCC; SAK/ATQA/manufacturer bytes stay as they were
+  MFRC522::StatusCode st = rfid.MIFARE_Write(0, block, 16);
+  Serial.println(String("Gen2 write: ") + rfid.GetStatusCodeName(st));
+  return st == MFRC522::STATUS_OK;
+}
+
 void actionOverwriteTag() {
   lcd4("OVERWRITE TAG", "Put an overwrite tag", "on the reader", "Back = cancel");
   unsigned long start = millis();
@@ -497,7 +518,11 @@ void actionOverwriteTag() {
     waitOk();
     return;
   }
-  bool written = rfid.MIFARE_SetUid(nb, 4, true);
+  bool written = rfid.MIFARE_SetUid(nb, 4, true);      // Gen1a tags (backdoor)
+  if (!written) {                                      // Gen2 / CUID tags (direct write)
+    Serial.println("Gen1a method failed, trying the Gen2 method");
+    written = reselectTag(oldUid) && writeUidGen2(nb);
+  }
   rfid.PICC_HaltA();
   rfid.PCD_StopCrypto1();
   if (!written) {
