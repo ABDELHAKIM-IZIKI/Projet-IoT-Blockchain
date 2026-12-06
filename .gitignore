@@ -1,4 +1,5 @@
 # Dependencies and build output
+nnode_modules/
 node_modules/
 .pnpm-store/
 dist/
@@ -32,4 +33,5 @@ logs/
 mosquitto/tls/*
 !mosquitto/tls/.gitkeep
 
-notes.txt
+# Documentation files are excluded to prevent collaboration conflicts
+*.md
