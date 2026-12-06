@@ -293,7 +293,9 @@ app.get("/api/orders", auth, requireRole("client", ...STAFF), wrap(async (req, r
   const own = req.user.role === "client";
   const { rows } = await pool.query(
     `SELECT o.*, u.full_name AS client_name,
-            (SELECT COALESCE(SUM(quantity),0)::int FROM order_items WHERE order_id = o.id) AS total_items
+            (SELECT COALESCE(SUM(quantity),0)::int FROM order_items WHERE order_id = o.id) AS total_items,
+            (SELECT COALESCE(string_agg(p.name, ', ' ORDER BY p.name), '') FROM order_items oi JOIN parts p ON p.id = oi.part_id WHERE oi.order_id = o.id) AS products
+            ${own ? "" : ", (SELECT COALESCE(string_agg(t.uid, ' '), '') FROM tags t WHERE t.order_id = o.id) AS tag_uids"}
      FROM orders o JOIN users u ON u.id = o.client_id
      ${own ? "WHERE o.client_id = $1" : ""} ORDER BY o.id DESC`,
     own ? [req.user.id] : []);
@@ -421,6 +423,19 @@ app.get("/api/blocks/:idx", auth, requireRole(...STAFF), wrap(async (req, res) =
   const { rows } = await pool.query("SELECT * FROM blocks WHERE idx = $1", [req.params.idx]);
   if (!rows[0]) throw httpError(404, "Block not found");
   res.json(rows[0]);
+}));
+
+// All transactions of one tag (or of every tag matching a partial UID), newest first.
+// block_idx = null means the transaction is still waiting for the next block.
+app.get("/api/blockchain/transactions", auth, requireRole(...STAFF), wrap(async (req, res) => {
+  const hex = String(req.query.uid || "").toUpperCase().replace(/[^0-9A-F]/g, "");
+  if (hex.length < 2) throw httpError(400, "Type at least 2 characters of the UID");
+  const { rows } = await pool.query(
+    `SELECT i.id, i.uid, i.type, i.from_party, i.to_party, i.esp_id, i.price, i.block_idx, i.created_at,
+            i.tx->>'tag_status' AS tag_status, t.name AS tag_name
+     FROM transactions_index i LEFT JOIN tags t ON t.uid = i.uid
+     WHERE replace(i.uid, ':', '') LIKE $1 ORDER BY i.id DESC LIMIT 200`, ["%" + hex + "%"]);
+  res.json(rows);
 }));
 
 app.get("/api/blockchain/pending", auth, requireRole(...STAFF), wrap(async (req, res) => {

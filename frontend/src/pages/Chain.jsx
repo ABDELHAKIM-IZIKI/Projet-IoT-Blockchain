@@ -6,6 +6,17 @@ export default function Chain() {
   const { data: blocks, error } = usePoll(() => api("/blocks?limit=30"), [], 30000);
   const [verify, setVerify] = useState(null);
   const [open, setOpen] = useState(null);
+  const [uid, setUid] = useState("");
+  const [found, setFound] = useState(null);   // { uid, rows } or { uid, error }
+
+  const search = async (e) => {
+    e?.preventDefault();
+    const q = uid.trim();
+    if (!q) return;
+    try { setFound({ uid: q, rows: await api("/blockchain/transactions?uid=" + encodeURIComponent(q)) }); }
+    catch (err) { setFound({ uid: q, error: err.message }); }
+  };
+  const clearSearch = () => { setUid(""); setFound(null); };
 
   const runVerify = async () => {
     setVerify({ loading: true });
@@ -15,6 +26,7 @@ export default function Chain() {
   const toggle = async (idx) => {
     if (open && open.idx === idx) return setOpen(null);
     setOpen(await api("/blocks/" + idx));
+    setTimeout(() => document.getElementById("block-detail")?.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
   };
 
   return (
@@ -27,6 +39,33 @@ export default function Chain() {
         {verify?.error && <p className="error">{verify.error}</p>}
         {verify && verify.valid === true && <p className="success">Chain is valid ({verify.blocks_checked} blocks checked).</p>}
         {verify && verify.valid === false && <p className="error">Chain is BROKEN at block #{verify.first_bad_block}!</p>}
+      </div>
+      <div className="card">
+        <h2>Search transactions by tag UID</h2>
+        <form className="search-row" onSubmit={search}>
+          <input type="search" className="search-input" placeholder="UID e.g. 02:60:2D:1F (or part of it)" value={uid} onChange={(e) => setUid(e.target.value)} aria-label="Search by UID" />
+          <button className="btn" type="submit" disabled={!uid.trim()}>Search</button>
+          {found && <button className="btn secondary" type="button" onClick={clearSearch}>Clear</button>}
+        </form>
+        {found?.error && <p className="error">{found.error}</p>}
+        {found?.rows && found.rows.length === 0 && <p className="muted">No transaction found for &quot;{found.uid}&quot;.</p>}
+        {found?.rows && found.rows.length > 0 && (
+          <>
+            <p className="muted">{found.rows.length} transaction(s) for &quot;{found.uid}&quot;, newest first.</p>
+            <table>
+              <thead><tr><th>Time</th><th>UID</th><th>Tag</th><th>Type</th><th>From</th><th>To</th><th>Status</th><th>ESP / source</th><th>Block</th></tr></thead>
+              <tbody>
+                {found.rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>{fmt(r.created_at)}</td><td><code>{r.uid}</code></td><td>{r.tag_name || "-"}</td><td>{r.type}</td>
+                    <td>{r.from_party}</td><td>{r.to_party}</td><td>{r.tag_status || "-"}</td><td>{r.esp_id}</td>
+                    <td>{r.block_idx === null ? <span className="muted">Pending</span> : <button className="btn secondary" type="button" onClick={() => toggle(r.block_idx)}>#{r.block_idx}</button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
       </div>
       <div className="card">
         <h2>Blocks</h2>
@@ -45,7 +84,7 @@ export default function Chain() {
         </table>
       </div>
       {open && (
-        <div className="card">
+        <div className="card" id="block-detail">
           <h2>Block #{open.idx}</h2>
           <p className="muted">hash <code>{open.hash}</code><br />previous <code>{open.previous_hash}</code></p>
           <table>
