@@ -222,6 +222,8 @@ def change_status(uid, new_status, by):
         if not row:
             raise LookupError("Unknown tag")
         status, holder, price = row
+        if holder == "CLIENT":
+            raise ValueError("Delivered to the client: the status can no longer be changed")
         if status == new_status:
             raise ValueError("Status unchanged")
         cur.execute("UPDATE tags SET status = %s WHERE uid = %s", (new_status, uid))

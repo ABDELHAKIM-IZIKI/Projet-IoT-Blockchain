@@ -55,9 +55,13 @@ export default function Tags() {
               <tr key={t.uid}>
                 <td><code>{t.uid}</code></td><td>{t.name}</td>
                 <td>
-                  <select value={t.status} onChange={(e) => setStatus(t.uid, e.target.value)}>
-                    {STATUSES.map((s) => <option key={s}>{s}</option>)}
-                  </select>
+                  {t.holder === "CLIENT" ? (
+                    <><span className={"badge " + t.status}>{t.status}</span> <span className="muted">Locked: delivered to the client</span></>
+                  ) : (
+                    <select value={t.status} onChange={(e) => setStatus(t.uid, e.target.value)}>
+                      {STATUSES.map((s) => <option key={s}>{s}</option>)}
+                    </select>
+                  )}
                 </td>
                 <td>{t.holder}</td><td>{t.order_id ? "#" + t.order_id : "-"}</td>
                 <td><button className="btn secondary" onClick={() => showHist(t.uid)}>History</button></td>

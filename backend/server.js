@@ -239,6 +239,9 @@ app.get("/api/tags/:uid/history", auth, requireRole("admin", "usine", "transport
 
 // status change goes through the Python service so it is written on the blockchain
 app.post("/api/tags/:uid/status", auth, requireRole(...STAFF), wrap(async (req, res) => {
+  const cur = await pool.query("SELECT holder FROM tags WHERE uid = $1", [req.params.uid]);
+  if (!cur.rows[0]) throw httpError(404, "Tag not found");
+  if (cur.rows[0].holder === "CLIENT") throw httpError(409, "Delivered to the client: the status can no longer be changed");
   const base = process.env.BLOCKCHAIN_URL || "http://127.0.0.1:8000";
   const r = await fetch(`${base}/internal/status`, {
     method: "POST",
@@ -267,6 +270,7 @@ app.post("/api/maintenance/:uid/repair", auth, requireRole("usine_technicien"), 
   const { rows } = await pool.query("SELECT status FROM tags WHERE uid = $1", [req.params.uid]);
   if (!rows[0]) throw httpError(404, "Tag not found");
   if (rows[0].status !== "EN_MAINTENANCE") throw httpError(409, "This tag is not in maintenance");
+  if ((await pool.query("SELECT 1 FROM tags WHERE uid = $1 AND holder = 'CLIENT'", [req.params.uid])).rowCount) throw httpError(409, "Delivered to the client: the status can no longer be changed");
   const base = process.env.BLOCKCHAIN_URL || "http://127.0.0.1:8000";
   const r = await fetch(`${base}/internal/status`, {
     method: "POST",

@@ -26,9 +26,9 @@
 #define RFID_SS_PIN  5
 #define RFID_RST_PIN 4
 #define BUZZER_PIN   15
-#define BTN1_PIN     13   // Up
+#define BTN1_PIN     14   // Up
 #define BTN2_PIN     12   // Select
-#define BTN3_PIN     14   // Down / Back
+#define BTN3_PIN     13   // Down / Back
 
 MFRC522 rfid(RFID_SS_PIN, RFID_RST_PIN);
 LiquidCrystal_I2C lcd(0x27, 20, 4);   // try 0x3F if the screen stays blank
@@ -459,6 +459,14 @@ bool reselectTag(const String &expectedUid) {
   return false;
 }
 
+// Debug helper: prints 16 bytes as hex on the Serial Monitor
+void printBlock(const char* label, const byte *d) {
+  String line = String(label) + ": ";
+  char h[4];
+  for (int i = 0; i < 16; i++) { sprintf(h, "%02X ", d[i]); line += h; }
+  Serial.println(line);
+}
+
 // Gen2 ("CUID") tags: block 0 can be written directly with the normal key. Normal cards refuse it.
 bool writeUidGen2(const byte *nb) {
   MFRC522::MIFARE_Key key;
@@ -473,10 +481,17 @@ bool writeUidGen2(const byte *nb) {
     Serial.println("Gen2: cannot read block 0");
     return false;
   }
+  printBlock("Block 0 BEFORE   ", block);
   for (int i = 0; i < 4; i++) block[i] = nb[i];
   block[4] = nb[0] ^ nb[1] ^ nb[2] ^ nb[3];            // BCC; SAK/ATQA/manufacturer bytes stay as they were
+  printBlock("Block 0 TO WRITE ", block);
   MFRC522::StatusCode st = rfid.MIFARE_Write(0, block, 16);
   Serial.println(String("Gen2 write: ") + rfid.GetStatusCodeName(st));
+  // read it back so the Serial Monitor shows whether the card really changed
+  byte back[18];
+  byte backSize = sizeof(back);
+  if (rfid.MIFARE_Read(0, back, &backSize) == MFRC522::STATUS_OK) printBlock("Block 0 AFTER    ", back);
+  else Serial.println("Block 0 AFTER: cannot read back");
   return st == MFRC522::STATUS_OK;
 }
 
@@ -520,6 +535,8 @@ void actionOverwriteTag() {
   }
   bool written = rfid.MIFARE_SetUid(nb, 4, true);      // Gen1a tags (backdoor)
   if (!written) {                                      // Gen2 / CUID tags (direct write)
+    Serial.print("Tag type: "); Serial.print(rfid.PICC_GetTypeName(rfid.PICC_GetType(rfid.uid.sak)));
+    Serial.println(String("  SAK=0x") + String(rfid.uid.sak, HEX) + "  UID " + oldUid);
     Serial.println("Gen1a method failed, trying the Gen2 method");
     written = reselectTag(oldUid) && writeUidGen2(nb);
   }
