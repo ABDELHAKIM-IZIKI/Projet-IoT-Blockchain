@@ -415,7 +415,7 @@ void actionWithConfirm(const char* action, const char* title) {
   showAck(sendAndWait(uid, action));   // beep again when the server answers
 }
 
-// ---- USINE_STOCK only: give a rewritable ("magic") tag a new random, unused UID ----
+// ---- USINE_STOCK only: give a rewritable ("overwrite") tag a new random, unused UID ----
 // Asks the server (action CHECKUID, signed like every other message) until it says "UID FREE".
 String freeRandomUid() {
   for (int attempt = 1; attempt <= 10; attempt++) {
@@ -436,8 +436,31 @@ String freeRandomUid() {
   return "";
 }
 
+// The tag was selected at the beginning, but confirmation + server check take seconds and the
+// RC522 loses it. Select it again (halt, then wake up) and make sure it is still the same tag.
+bool reselectTag(const String &expectedUid) {
+  rfid.PCD_StopCrypto1();
+  rfid.PICC_HaltA();
+  for (int i = 0; i < 30; i++) {                       // ~3 seconds
+    byte atqa[2];
+    byte atqaSize = sizeof(atqa);
+    if (rfid.PICC_WakeupA(atqa, &atqaSize) == MFRC522::STATUS_OK && rfid.PICC_ReadCardSerial()) {
+      String u;
+      for (byte k = 0; k < rfid.uid.size; k++) {
+        if (rfid.uid.uidByte[k] < 0x10) u += "0";
+        u += String(rfid.uid.uidByte[k], HEX);
+        if (k < rfid.uid.size - 1) u += ":";
+      }
+      u.toUpperCase();
+      return u == expectedUid;
+    }
+    delay(100);
+  }
+  return false;
+}
+
 void actionOverwriteTag() {
-  lcd4("OVERWRITE TAG", "Put a magic tag", "on the reader", "Back = cancel");
+  lcd4("OVERWRITE TAG", "Put an overwrite tag", "on the reader", "Back = cancel");
   unsigned long start = millis();
   bool got = false;
   while (millis() - start < 15000) {
@@ -468,12 +491,18 @@ void actionOverwriteTag() {
   byte nb[4];
   for (int i = 0; i < 4; i++) nb[i] = (byte) strtol(newUid.substring(i * 3, i * 3 + 2).c_str(), NULL, 16);
   lcd4("Writing UID...", newUid, "Keep tag on reader");
+  if (!reselectTag(oldUid)) {
+    beepError();
+    lcd4("TAG NOT FOUND", "Keep the same tag", "on the reader", "OK = back");
+    waitOk();
+    return;
+  }
   bool written = rfid.MIFARE_SetUid(nb, 4, true);
   rfid.PICC_HaltA();
   rfid.PCD_StopCrypto1();
   if (!written) {
     beepError();
-    lcd4("WRITE FAILED", "Not a magic tag?", "UID unchanged", "OK = back");
+    lcd4("WRITE FAILED", "Not overwrite tag?", "UID unchanged", "OK = back");
     waitOk();
     return;
   }
