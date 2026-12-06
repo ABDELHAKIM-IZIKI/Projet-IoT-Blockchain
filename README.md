@@ -104,5 +104,4 @@ Block = `index, time, hash, previousHash, transactions` (5 transactions). Hash =
 - **Unknown tag**: register it in the dashboard (Tags -> Register a new tag). The UID is shown on the LCD in "Read tag".
 - Mosquitto exits at start: the `passwd` file was not created (step 1).
 
-## Not done (as agreed, for later)
-Offline buffer on the ESP32, TLS for MQTT, live updates by WebSocket (the dashboard refreshes every 5 s), UML/report.
+
