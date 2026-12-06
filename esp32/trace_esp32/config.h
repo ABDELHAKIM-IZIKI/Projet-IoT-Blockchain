@@ -1,17 +1,46 @@
 #pragma once
 // ---- WiFi ----
-#define WIFI_SSID  "YOUR_WIFI_SSID"
-#define WIFI_PASS  "YOUR_WIFI_PASSWORD"
+#define WIFI_SSID  "Madeleine-1"
+#define WIFI_PASS  "mad@2026@2030"
 
-// ---- MQTT broker (the PC running docker compose: use its LAN IP, e.g. 192.168.1.20) ----
-#define MQTT_HOST  "10.203.46.8"
+// ---- MQTT broker ----
+#define MQTT_HOST  "192.168.110.235"
 #define MQTT_PORT  8883
 #define MQTT_USER  "esp32"
-#define MQTT_PASS  "YOUR_MQTT_PASSWORD"
+#define MQTT_PASS  "esp32_pw"
 
-// Paste the PEM-encoded CA certificate that signed the broker certificate.
-// Never use setInsecure() in a deployed device.
-#define MQTT_ROOT_CA "-----BEGIN CERTIFICATE-----\nPASTE_YOUR_TRACE_MQTT_CA_CERTIFICATE_HERE\n-----END CERTIFICATE-----\n"
+// Public CA certificate (ca.crt).
+static const char MQTT_ROOT_CA[] = R"EOF(-----BEGIN CERTIFICATE-----
+MIIFHTCCAwWgAwIBAgIUYQz987eNvGKXPXmkdB26shfmH6MwDQYJKoZIhvcNAQEL
+BQAwHjEcMBoGA1UEAwwTVHJhY2UgTVFUVCBMb2NhbCBDQTAeFw0yNjEyMDUxNzAz
+MDlaFw0zNjEyMDIxNzAzMDlaMB4xHDAaBgNVBAMME1RyYWNlIE1RVFQgTG9jYWwg
+Q0EwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQC9mjji8Boakr/kUx6i
+SBNmxilNJXcpzfGgBuJeSY1Rd1N4aTjPA56+Y0jUKi3YGleq71KEk9y18aKwNV/T
+0fgP+Sl2m3QHp3mUVs2Dy+CWCzKMEdRjAWqiDwHHYdBBGuiAW6T+XbOQ2u7Mr76O
+mm8DkYWiQnwNJCskFwGiEMhRCJkIfYD87s5XL730cXyIPi1k/nWAcwi5YohyUl14
+d+gG1frQGGRfpoR4dWqNhmwgTSa4N5sUnmLiY8nt1pQdu+3N0ZVF1xyMAhugG4bN
+bLpzeKWYBuiiKY6DnrsUA/ma3YpR7goGOr+qmVn+lCEPvm27iFmif/MERi9Hlh/6
+8M6hzdXNXrwvjwlgu44r2E/E5a6A3y7NYST4fjDAvuFQVoU5GgQsrsrX8HYl+8is
+vY1cx6TYNZBvAj2LbC3bBeEPPx7nPvP6IPjy1R/WlCqSs5CBncT4Y2LXAFLsqqcM
+vwZj9YFnACDGTWor+jYxRZMJVR9hSNLUO0TWpg42QB9LF9drq52bVFCX/NwicJSN
+JE3z9XVIPxBczQSjGn1rAprkTNB8m/l58WlSHfdubrdeOe6Cvje8JPpCF7epY8Ko
+2gh1mrkJ+g1fdk/E2tjiJI5p7o8OcAMnlIG5sLmvSJWgu3uUh+jPc1TPfQnnlhOp
+3PChsHw3C0vnere/QQeXiH/RWQIDAQABo1MwUTAdBgNVHQ4EFgQUXtlYt6r0eZd+
+YDbCulaKMU92HFcwHwYDVR0jBBgwFoAUXtlYt6r0eZd+YDbCulaKMU92HFcwDwYD
+VR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAgEAVKeTCK70gNy7TUtvhrix
+hyga6X3b7LKae1LpjBQWgYl1t9lun/HyZ15Qd8hB5RVWpSH5a/1uEK4rJaod96oI
+OoJ9rPVVhrT+mM6BBrU4mAd3rfQoe/ezGMGK/mjXEqVqmgVMAo2ovC/aIJv4KEYj
+AQEOT+xMAbBSS5ABioDl9Gtf+CZJLwARFtAuxi9uaYew7s3uoFmENrxEzyFqmzYk
+FwtGFpxW+pro9PeCUglX7UMV9J5zUE0NA2x3eCOxzGmQ+T509DuJ+bMyeFHgSxzX
+fhGEwJ+oM5yMgEalmgPeEhoJ2jDkVo+884a1j4BECJS34cM0vfpcfsR0TUmEFrB6
+TRscaIsEAuecWDTpL+naF1IeAokVelUKboWqz+7uQQQKfbpw7cU9UCapafS0Eped
+A5PoeYaU75ZBDyApLH8bfvArGmD7CD5PBYwzZ5NqPKLFnHqmr+9waRkRaXmIDAN7
+GPAx2dos50nof9i7lEIazXaTm7TB0ahGy9H+fYXIpxYTzST24Cimj8tq7jgIEJt0
+KRWOPimynMKkzIwSDsxoBRSY1UblyzV/3kKvIfeBQKjO7jJxfyt78ZlXBZThkk3I
+suG9VPtQWMgMukmUAJ3iXpHVdWllroArtSKuT6YdFzywEr3v3nRpiDe49qCLOIR0
+ruwoOG32Lbm92TeqSyMwH6o=
+-----END CERTIFICATE-----
+)EOF";
 
 // Signed messages survive Wi-Fi outages and ESP32 reboots in NVS.
 #define OFFLINE_QUEUE_CAPACITY 12

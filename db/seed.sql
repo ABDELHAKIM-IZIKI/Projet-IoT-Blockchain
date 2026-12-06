@@ -7,10 +7,10 @@ INSERT INTO device_keys (esp_id, mode_id, mode, secret) VALUES
  ('ESP_TR_CASA',      5, 'TRANSPORT_CASA',      '4455667788990011223344556677889900112233445566778899001122334455'),
  ('ESP_TR_RABAT',     6, 'TRANSPORT_RABAT',     '5566778899001122334455667788990011223344556677889900112233445566');
 
-INSERT INTO parts (name, description, price) VALUES
- ('Bearing 6204',   'Deep groove ball bearing',  45.00),
- ('Hydraulic pump', 'Gear pump 12 L/min',      1250.00),
- ('Gearbox GX-20',  'Reduction gearbox 1:20',  3200.00);
+INSERT INTO parts (name, description, price, category) VALUES
+ ('Bearing 6204',   'Deep groove ball bearing',  45.00, 'Bearings'),
+ ('Hydraulic pump', 'Gear pump 12 L/min',      1250.00, 'Hydraulics'),
+ ('Gearbox GX-20',  'Reduction gearbox 1:20',  3200.00, 'Transmission');
 
 -- Your two real tags (from the cheat sheet)
 INSERT INTO tags (uid, part_id, name) VALUES

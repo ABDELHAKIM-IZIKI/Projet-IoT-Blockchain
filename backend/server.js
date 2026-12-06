@@ -24,6 +24,33 @@ const STAFF = ["usine", "admin"];
 const publicUser = (u) => ({ id: u.id, username: u.username, full_name: u.full_name, role: u.role, city: u.city });
 const emitRealtime = (type, data = {}) => pool.query("SELECT pg_notify('trace_events', $1)", [JSON.stringify({ type, ...data })]).catch((err) => console.error("Realtime event error:", err.message));
 
+// ---- product photos + tag UID helpers ----
+const rawImage = express.raw({ type: ["image/jpeg", "image/png", "image/webp"], limit: "600kb" });
+const cleanCategory = (c) => String(c ?? "").trim().replace(/\s+/g, " ").slice(0, 40) || "General";
+function partId(req) {
+  const id = Number.parseInt(req.params.id, 10);
+  if (!Number.isInteger(id) || id < 1) throw httpError(404, "Product not found");
+  return id;
+}
+function checkPrice(price) {
+  const n = Number(price);
+  if (price === undefined || price === null || price === "" || !Number.isFinite(n) || n < 0) throw httpError(400, "Price must be a number >= 0");
+  return n;
+}
+// Real file type from the first bytes (the Content-Type header alone can be faked).
+function imageType(buf) {
+  if (buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return "image/jpeg";
+  if (buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+  if (buf.length > 12 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+  return null;
+}
+// "02 60 2d 1f", "02-60-2D-1F" or "02602D1F" -> "02:60:2D:1F" (the format the ESP32 sends)
+function normalizeUid(raw) {
+  const hex = String(raw ?? "").replace(/[\s:\-]/g, "").toUpperCase();
+  if (!/^([0-9A-F]{2}){4,10}$/.test(hex)) throw httpError(400, "Invalid tag UID (expected hex bytes like 02:60:2D:1F)");
+  return hex.match(/../g).join(":");
+}
+
 app.get("/health", (_req, res) => res.json({ ok: true, service: "trace-api" }));
 
 const internalKey = process.env.INTERNAL_KEY || (process.env.NODE_ENV === "production" ? null : "change-me-internal-key");
@@ -81,34 +108,95 @@ app.delete("/api/users/:id", auth, requireRole("admin"), wrap(async (req, res) =
 }));
 
 // ================= PARTS (catalog) =================
+// usine and admin manage the catalog; every logged-in role can read it.
+// "In stock" is never typed by hand: it is the number of working tags held by the factory stock
+// and not reserved for an order (so it always matches the physical RFID tags).
 app.get("/api/parts", auth, wrap(async (req, res) => {
   const { rows } = await pool.query(
-    `SELECT p.*, (SELECT count(*) FROM tags t WHERE t.part_id = p.id AND t.order_id IS NULL
+    `SELECT p.id, p.name, p.description, p.price, p.category,
+            (p.image IS NOT NULL) AS has_image,
+            CASE WHEN p.image IS NULL THEN NULL ELSE substr(md5(p.image), 1, 10) END AS image_v,
+            (SELECT count(*) FROM tags t WHERE t.part_id = p.id AND t.order_id IS NULL
                   AND t.holder = 'USINE_STOCK' AND t.status = 'FONCTION')::int AS in_stock
      FROM parts p ORDER BY p.id`
   );
   res.json(rows);
 }));
 
-app.post("/api/parts", auth, requireRole("admin"), wrap(async (req, res) => {
-  const { name, description, price } = req.body || {};
-  if (!name || price === undefined) throw httpError(400, "Name and price required");
-  const { rows } = await pool.query(
-    "INSERT INTO parts (name, description, price) VALUES ($1,$2,$3) RETURNING *", [name, description || "", price]);
-  res.status(201).json(rows[0]);
+// Public on purpose: an <img> tag cannot send the login token, and product photos are not sensitive.
+app.get("/api/parts/:id/image", wrap(async (req, res) => {
+  const { rows } = await pool.query("SELECT image, image_type FROM parts WHERE id = $1", [partId(req)]);
+  if (!rows[0] || !rows[0].image) throw httpError(404, "No image");
+  res.set({ "Content-Type": rows[0].image_type || "image/jpeg", "Cache-Control": "public, max-age=86400" });
+  res.send(rows[0].image);
 }));
 
-app.put("/api/parts/:id", auth, requireRole("admin"), wrap(async (req, res) => {
-  const { name, description, price } = req.body || {};
-  const { rows } = await pool.query(
-    "UPDATE parts SET name=$1, description=$2, price=$3 WHERE id=$4 RETURNING *",
-    [name, description || "", price, req.params.id]);
-  if (!rows[0]) throw httpError(404, "Part not found");
-  res.json(rows[0]);
+app.post("/api/parts", auth, requireRole(...STAFF), wrap(async (req, res) => {
+  const { name, description, price, category } = req.body || {};
+  if (!name || !String(name).trim()) throw httpError(400, "Name is required");
+  const p = checkPrice(price);
+  try {
+    const { rows } = await pool.query(
+      "INSERT INTO parts (name, description, price, category) VALUES ($1,$2,$3,$4) RETURNING id, name, description, price, category",
+      [String(name).trim(), description || "", p, cleanCategory(category)]);
+    emitRealtime("part.updated", { id: rows[0].id });
+    res.status(201).json(rows[0]);
+  } catch (e) {
+    if (e.code === "23505") throw httpError(409, "A product with this name already exists");
+    throw e;
+  }
 }));
 
-app.delete("/api/parts/:id", auth, requireRole("admin"), wrap(async (req, res) => {
-  await pool.query("DELETE FROM parts WHERE id = $1", [req.params.id]);
+app.put("/api/parts/:id", auth, requireRole(...STAFF), wrap(async (req, res) => {
+  const { name, description, price, category } = req.body || {};
+  if (!name || !String(name).trim()) throw httpError(400, "Name is required");
+  const p = checkPrice(price);
+  try {
+    const { rows } = await pool.query(
+      "UPDATE parts SET name=$1, description=$2, price=$3, category=$4 WHERE id=$5 RETURNING id, name, description, price, category",
+      [String(name).trim(), description || "", p, cleanCategory(category), partId(req)]);
+    if (!rows[0]) throw httpError(404, "Product not found");
+    emitRealtime("part.updated", { id: rows[0].id });
+    res.json(rows[0]);
+  } catch (e) {
+    if (e.code === "23505") throw httpError(409, "A product with this name already exists");
+    throw e;
+  }
+}));
+
+// Tags and orders keep a reference to their product (and tags have history on the blockchain),
+// so a product that is in use cannot be deleted.
+app.delete("/api/parts/:id", auth, requireRole(...STAFF), wrap(async (req, res) => {
+  const id = partId(req);
+  const { rows } = await pool.query(
+    `SELECT (SELECT count(*) FROM tags WHERE part_id = $1)::int AS tags,
+            (SELECT count(*) FROM order_items WHERE part_id = $1)::int AS order_lines`, [id]);
+  const { tags, order_lines } = rows[0];
+  if (tags || order_lines) {
+    throw httpError(409, `This product cannot be deleted: it has ${tags} tag(s) and ${order_lines} order line(s). Its history must stay on the blockchain.`);
+  }
+  const r = await pool.query("DELETE FROM parts WHERE id = $1", [id]);
+  if (!r.rowCount) throw httpError(404, "Product not found");
+  emitRealtime("part.updated", { id });
+  res.json({ ok: true });
+}));
+
+app.put("/api/parts/:id/image", auth, requireRole(...STAFF), rawImage, wrap(async (req, res) => {
+  const id = partId(req);
+  if (!Buffer.isBuffer(req.body) || !req.body.length) throw httpError(400, "Send a JPG, PNG or WebP image");
+  const type = imageType(req.body);
+  if (!type) throw httpError(400, "This file is not a valid JPG, PNG or WebP image");
+  const r = await pool.query("UPDATE parts SET image = $1, image_type = $2 WHERE id = $3", [req.body, type, id]);
+  if (!r.rowCount) throw httpError(404, "Product not found");
+  emitRealtime("part.updated", { id });
+  res.json({ ok: true });
+}));
+
+app.delete("/api/parts/:id/image", auth, requireRole(...STAFF), wrap(async (req, res) => {
+  const id = partId(req);
+  const r = await pool.query("UPDATE parts SET image = NULL, image_type = NULL WHERE id = $1", [id]);
+  if (!r.rowCount) throw httpError(404, "Product not found");
+  emitRealtime("part.updated", { id });
   res.json({ ok: true });
 }));
 
@@ -123,14 +211,21 @@ app.get("/api/tags", auth, requireRole(...STAFF), wrap(async (req, res) => {
 app.post("/api/tags", auth, requireRole(...STAFF), wrap(async (req, res) => {
   const { uid, part_id, name } = req.body || {};
   if (!uid || !part_id) throw httpError(400, "uid and part_id required");
-  const cleanUid = uid.trim().toUpperCase();
+  const cleanUid = normalizeUid(uid);
   let tagName = name;
   if (!tagName) {
     const p = (await pool.query("SELECT name FROM parts WHERE id = $1", [part_id])).rows[0];
     if (!p) throw httpError(400, "Unknown part");
     tagName = p.name;
   }
-  await pool.query("INSERT INTO tags (uid, part_id, name) VALUES ($1,$2,$3)", [cleanUid, part_id, tagName]);
+  try {
+    await pool.query("INSERT INTO tags (uid, part_id, name) VALUES ($1,$2,$3)", [cleanUid, part_id, tagName]);
+  } catch (e) {
+    if (e.code === "23505") throw httpError(409, `Tag ${cleanUid} is already registered`);
+    if (e.code === "23503") throw httpError(400, "Unknown part");
+    throw e;
+  }
+  emitRealtime("tag.created", { uid: cleanUid });
   res.status(201).json({ uid: cleanUid });
 }));
 

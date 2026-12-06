@@ -14,7 +14,10 @@ CREATE TABLE parts (                          -- catalog of pieces
   id          SERIAL PRIMARY KEY,
   name        TEXT UNIQUE NOT NULL,
   description TEXT NOT NULL DEFAULT '',
-  price       NUMERIC(10,2) NOT NULL CHECK (price >= 0)
+  price       NUMERIC(10,2) NOT NULL CHECK (price >= 0),
+  category    TEXT NOT NULL DEFAULT 'General',
+  image       BYTEA,                          -- product photo (resized by the browser, ~50 KB)
+  image_type  TEXT                            -- image/jpeg, image/png or image/webp
 );
 
 CREATE TABLE orders (

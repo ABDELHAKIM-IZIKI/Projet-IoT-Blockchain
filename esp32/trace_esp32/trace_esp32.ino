@@ -16,7 +16,7 @@
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
 #include <Preferences.h>
-#include <mbedtls/md.h>
+#include <mbedtls/sha256.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <PubSubClient.h>
@@ -117,14 +117,30 @@ String hmacSha256Hex(const char* secretHex, const String &msg) {
   for (int i = 0; i < 32; i++)
     key[i] = (hexNibble(secretHex[2 * i]) << 4) | hexNibble(secretHex[2 * i + 1]);
 
+  uint8_t k_ipad[64];
+  uint8_t k_opad[64];
+  for (int i = 0; i < 64; i++) {
+    uint8_t k = (i < 32) ? key[i] : 0x00;
+    k_ipad[i] = k ^ 0x36;
+    k_opad[i] = k ^ 0x5c;
+  }
+
+  uint8_t innerHash[32];
+  mbedtls_sha256_context ctx;
+  mbedtls_sha256_init(&ctx);
+  mbedtls_sha256_starts(&ctx, 0);
+  mbedtls_sha256_update(&ctx, k_ipad, 64);
+  mbedtls_sha256_update(&ctx, (const uint8_t*)msg.c_str(), msg.length());
+  mbedtls_sha256_finish(&ctx, innerHash);
+  mbedtls_sha256_free(&ctx);
+
   uint8_t out[32];
-  mbedtls_md_context_t ctx;
-  mbedtls_md_init(&ctx);
-  mbedtls_md_setup(&ctx, mbedtls_md_info_from_type(MBEDTLS_MD_SHA256), 1);
-  mbedtls_md_hmac_starts(&ctx, key, 32);
-  mbedtls_md_hmac_update(&ctx, (const uint8_t*)msg.c_str(), msg.length());
-  mbedtls_md_hmac_finish(&ctx, out);
-  mbedtls_md_free(&ctx);
+  mbedtls_sha256_init(&ctx);
+  mbedtls_sha256_starts(&ctx, 0);
+  mbedtls_sha256_update(&ctx, k_opad, 64);
+  mbedtls_sha256_update(&ctx, innerHash, 32);
+  mbedtls_sha256_finish(&ctx, out);
+  mbedtls_sha256_free(&ctx);
 
   String hex;
   char b[3];
@@ -384,6 +400,85 @@ void actionWithConfirm(const char* action, const char* title) {
   showAck(sendAndWait(uid, action));   // beep again when the server answers
 }
 
+// ---- USINE_STOCK only: give a rewritable ("magic") tag a new random, unused UID ----
+// Asks the server (action CHECKUID, signed like every other message) until it says "UID FREE".
+String freeRandomUid() {
+  for (int attempt = 1; attempt <= 10; attempt++) {
+    byte b[4];
+    uint32_t r = esp_random();
+    b[0] = 0x10 + (r & 0xFF) % 0xEF;                 // 0x10..0xFE
+    if (b[0] == 0x88) b[0] = 0x89;                   // 0x88 is the cascade tag, 0x08 = random-ID cards
+    b[1] = (r >> 8) & 0xFF; b[2] = (r >> 16) & 0xFF; b[3] = (r >> 24) & 0xFF;
+    String uid;
+    char h[4];
+    for (int i = 0; i < 4; i++) { sprintf(h, "%02X", b[i]); uid += h; if (i < 3) uid += ":"; }
+    lcd4("OVERWRITE TAG", "Checking UID " + String(attempt), uid);
+    String ack = sendAndWait(uid, "CHECKUID");
+    if (ack == "") return "";                        // no server: showAck explains why
+    if (ack.indexOf("\"ok\":true") >= 0) return uid;
+  }
+  netErr = "BUSY";
+  return "";
+}
+
+void actionOverwriteTag() {
+  lcd4("OVERWRITE TAG", "Put a magic tag", "on the reader", "Back = cancel");
+  unsigned long start = millis();
+  bool got = false;
+  while (millis() - start < 15000) {
+    if (buttonPressed(BTN3_PIN)) break;
+    if (rfid.PICC_IsNewCardPresent() && rfid.PICC_ReadCardSerial()) { got = true; break; }
+    delay(20);
+  }
+  if (!got) { beepError(); lcd4("Cancelled / timeout"); delay(1000); return; }
+
+  String oldUid;
+  for (byte i = 0; i < rfid.uid.size; i++) {
+    if (rfid.uid.uidByte[i] < 0x10) oldUid += "0";
+    oldUid += String(rfid.uid.uidByte[i], HEX);
+    if (i < rfid.uid.size - 1) oldUid += ":";
+  }
+  oldUid.toUpperCase();
+  if (rfid.uid.size != 4) { beepError(); lcd4("Only 4-byte UID tags", oldUid); waitOk(); return; }
+  if (!confirm("Overwrite UID ?", oldUid)) { beepError(); lcd4("Cancelled"); delay(1000); return; }
+
+  String newUid = freeRandomUid();
+  if (newUid == "") {
+    beepError();
+    if (netErr == "BUSY") { lcd4("NO FREE UID FOUND", "Try again"); waitOk(); }
+    else showAck("");
+    return;
+  }
+
+  byte nb[4];
+  for (int i = 0; i < 4; i++) nb[i] = (byte) strtol(newUid.substring(i * 3, i * 3 + 2).c_str(), NULL, 16);
+  lcd4("Writing UID...", newUid, "Keep tag on reader");
+  bool written = rfid.MIFARE_SetUid(nb, 4, true);
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+  if (!written) {
+    beepError();
+    lcd4("WRITE FAILED", "Not a magic tag?", "UID unchanged", "OK = back");
+    waitOk();
+    return;
+  }
+
+  // Verify: remove the tag, put it back, read the UID again
+  lcd4("Remove tag, then", "put it back to", "verify the new UID", "Back = skip");
+  delay(1200);
+  String check = waitTag(20000);
+  if (check != newUid) {
+    beepError();
+    lcd4("VERIFY FAILED", "Wanted " + newUid, "Read   " + (check == "" ? String("-") : check), "OK = back");
+    waitOk();
+    return;
+  }
+  beepOk();
+  lcd4("NEW UID WRITTEN", newUid, "Add it in the web", "app > Products. OK");
+  Serial.println("NEW UID: " + newUid);
+  waitOk();
+}
+
 void actionChangeMode() {
   int pos = currentMode;
   while (true) {
@@ -407,7 +502,7 @@ void actionChangeMode() {
 }
 
 // ---------------- MENU ----------------
-const char* items[5];
+const char* items[6];
 int nItems = 0;
 
 void buildMenu() {
@@ -415,6 +510,7 @@ void buildMenu() {
   items[nItems++] = "Read tag";
   items[nItems++] = "Assign tag";
   if (isTransport()) items[nItems++] = "Delivery";
+  if (!strcmp(MODES[currentMode].name, "USINE_STOCK")) items[nItems++] = "Overwrite tag";
   items[nItems++] = "Change mode";
   items[nItems++] = "Back";
 }
@@ -434,6 +530,7 @@ void runMenu() {
         if (!strcmp(it, "Read tag"))         actionRead();
         else if (!strcmp(it, "Assign tag"))  actionWithConfirm("ASSIGN", "ASSIGN TAG");
         else if (!strcmp(it, "Delivery"))    actionWithConfirm("DELIVERY", "DELIVERY");
+        else if (!strcmp(it, "Overwrite tag")) actionOverwriteTag();
         else if (!strcmp(it, "Change mode")) actionChangeMode();
         else if (!strcmp(it, "Back"))        return;
         break;  // redraw menu

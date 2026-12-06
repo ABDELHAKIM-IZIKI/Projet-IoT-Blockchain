@@ -121,6 +121,16 @@ def process(msg, topic_esp_id):
 def act(cur, ctx, counter):
     mode, esp_id, uid, action = ctx["mode"], ctx["esp_id"], ctx["uid"], ctx["action"]
 
+    # CHECKUID: the ESP32 (USINE_STOCK, "Overwrite tag") asks whether a random UID is still unused.
+    # Nothing is written to the database or the blockchain.
+    if action == "CHECKUID":
+        if mode != "USINE_STOCK":
+            return reply(False, "Not allowed here", counter)
+        cur.execute("SELECT 1 FROM tags WHERE uid = %s", (uid,))
+        if cur.fetchone():
+            return reply(False, "UID TAKEN", counter, uid)
+        return reply(True, "UID FREE", counter, uid)
+
     cur.execute(
         """SELECT t.name, t.status, t.holder, t.order_id, COALESCE(p.price, 0)
            FROM tags t LEFT JOIN parts p ON p.id = t.part_id

@@ -80,6 +80,7 @@ def main():
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
     client.username_pw_set(config.MQTT_USER, config.MQTT_PASS)
+    client.tls_set(ca_certs=config.MQTT_CA)
     client.on_connect = on_connect
     client.on_message = on_message
     client.connect(config.MQTT_HOST, config.MQTT_PORT, keepalive=60)
