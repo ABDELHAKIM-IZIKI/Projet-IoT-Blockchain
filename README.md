@@ -38,7 +38,7 @@ docker run --rm -v "${PWD}/mosquitto:/mosquitto/config" eclipse-mosquitto:2 sh -
  
 Donner l'adresse IP du PC qui exécute Docker :
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\generate-mqtt-certs.ps1 192.168.110.235
+powershell -ExecutionPolicy Bypass -File scripts\generate-mqtt-certs.ps1 192.168.49.8
 ```
 Les fichiers sont créés dans `mosquitto/tls/`.
  

@@ -15,7 +15,10 @@ __pycache__/
 .pytest_cache/
 
 # Environment and secrets
+<<<<<<< HEAD
 .env
+=======
+>>>>>>> 4414b96 (remove some files)
 !.env.example
 *.local
 
