@@ -79,12 +79,6 @@ Deux brokers MQTT (Mosquitto Windows et Docker) utilisent le même port (8883 / 
     Set-Service mosquitto -StartupType Disabled
 
     docker compose restart mosquitto
-<<<<<<< HEAD
-=======
-     
->>>>>>> a8d9fba (update readme file)
-
-    docker compose restart mosquitto
 ```
  
 Un seul processus doit rester sur le port. Ensuite, relancer `python main.py`.
