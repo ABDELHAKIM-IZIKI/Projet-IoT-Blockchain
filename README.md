@@ -77,6 +77,13 @@ Deux brokers MQTT (Mosquitto Windows et Docker) utilisent le même port (8883 / 
     netstat -ano | findstr :8883
     Stop-Service mosquitto
     Set-Service mosquitto -StartupType Disabled
+
+    docker compose restart mosquitto
+<<<<<<< HEAD
+=======
+     
+>>>>>>> a8d9fba (update readme file)
+
     docker compose restart mosquitto
 ```
  

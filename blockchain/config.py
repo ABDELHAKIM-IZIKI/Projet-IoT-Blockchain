@@ -9,7 +9,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DB_DSN = os.getenv("DB_DSN", "dbname=trace user=trace_blockchain password=blockchain_pw host=localhost port=5432")
 #DB_DSN = os.getenv("DB_DSN", "dbname=trace user=trace_admin password=admin_pw host=localhost port=5432")
 
-MQTT_HOST = os.getenv("MQTT_HOST", "192.168.110.235")
+MQTT_HOST = os.getenv("MQTT_HOST", "10.203.46.168")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "8883"))
 MQTT_USER = os.getenv("MQTT_USER", "server")
 MQTT_PASS = os.getenv("MQTT_PASS", "server_pw")
